@@ -62,26 +62,19 @@ To package your own app, see [Packaging an app](#packaging-an-app).
 
 For a service that is already listening on a loopback port, skip `deploy.sh` and add the route by hand. Edit `~/.config/caddy-ts/services.toml`, then regenerate:
 
-```toml
-[services.myapp]
-port = 8080          # the loopback port your app listens on
-strip = true         # strip /myapp before forwarding
-```
-
 ```bash
 sudo bash caddy-ts/regen.sh
 ```
 
-It is now at `https://<machine>.<tailnet>.ts.net/myapp/`.
+The route entry decides where the app lives. Compare a sub-path route with zimi's, which has its own port:
 
-For an app that cannot live under a sub-path — most can't, if their HTML
-references assets from the root — give it its own port instead:
+| | Sub-path | Own port (zimi) |
+|---|---|---|
+| Route entry | `[services.myapp]`<br>`port = 8080`<br>`strip = true` | `[services.zimi]`<br>`port = 8899`<br>`strip = true`<br>`https_port = 8444` |
+| Address | `https://<machine>.<tailnet>.ts.net/myapp/` | `https://<machine>.<tailnet>.ts.net:8444/` |
+| Use when | the app works under a path prefix | the app's HTML references assets from the root, which is most apps |
 
-```toml
-[services.myapp]
-port = 8080
-https_port = 8443
-```
+`port` is the loopback port the app listens on. `strip = true` removes the `/myapp` prefix before forwarding. `https_port` is what moves the app off the shared path and onto a port of its own.
 
 ## Packaging an app
 
