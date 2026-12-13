@@ -1,0 +1,40 @@
+[Unit]
+Description=Zimi (ZIM library server, reader and maker)
+Documentation=https://github.com/epheterson/zimi
+After=network-online.target
+
+[Container]
+Image=docker.io/epheterson/zimi:latest
+ContainerName=zimi
+
+# Loopback only; Caddy fronts it at https://<tailscale-host>:8444/.
+# Upstream suggests --network host for LAN discovery and torrent seeding;
+# neither is wanted here, so PublishPort keeps it private instead.
+PublishPort=127.0.0.1:8899:8899
+
+# The image runs as uid 1000 ("zimi"). Without keep-id, rootless Podman maps
+# that to a subuid and the bind mounts below end up owned by 100999 — not
+# writable or manageable by you. Verified: that is exactly what happens.
+# keep-id also makes the entrypoint skip its root-only chown, which is correct
+# because the directories are already yours.
+UserNS=keep-id:uid=1000,gid=1000
+
+Environment=ZIM_DIR=/zims
+Environment=ZIMI_DATA_DIR=/config
+
+# The ZIM library. These are the archives themselves — the thing to back up,
+# and the thing that grows. ZIM files are write-once, so ingestion adds new
+# files here rather than modifying existing ones.
+Volume=%h/srv/zimi/zims:/zims:Z
+
+# Search indexes, settings, the setup key and did-you-mean vocabulary.
+# Rebuildable from the ZIMs, but cheap to keep.
+Volume=%h/srv/zimi/config:/config:Z
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

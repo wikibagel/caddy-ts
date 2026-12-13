@@ -1,0 +1,19 @@
+# Zimi — ZIM library server: reader, cross-ZIM search, ZIM maker, API + MCP.
+app_name = "zimi"
+image_source = "registry"
+image = "docker.io/epheterson/zimi:latest"
+route_name = "zimi"
+backend_port = 8899
+# Zimi has no URL base-path option — `zimi serve --help` lists none, and its
+# docs describe only root-domain deployment. So it gets its own HTTPS port
+# and lives at the root there, like downtify.
+https_port = 8444
+strip_prefix = true
+config_files = []
+# First boot builds title indexes and a did-you-mean vocabulary.
+start_timeout = 180
+# Host directories this app bind-mounts that deploy.sh does not create
+# on its own (it makes config/ and data/). Podman does not create a
+# missing bind-mount source; it fails with "statfs ...: no such file or
+# directory".
+extra_dirs = ["zimi/zims"]

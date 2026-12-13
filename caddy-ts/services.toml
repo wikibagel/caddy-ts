@@ -1,0 +1,16 @@
+# Service registry for caddy-ts
+#
+# Each [services.<name>] entry becomes a route:
+#   https://<machine>.<tailnet>.ts.net/<name>/  ->  127.0.0.1:<port>
+#
+#   [services.myapp]
+#   port = 8080          # the loopback port the app listens on
+#   strip = true         # strip /myapp before forwarding
+#   https_port = 8443    # optional: serve on its own HTTPS port instead of a sub-path
+#
+# After editing this file, regenerate and reload:
+#   sudo bash caddy-ts/regen.sh
+
+[services]
+# [services.myapp]
+# port = 8080

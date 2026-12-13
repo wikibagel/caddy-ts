@@ -1,0 +1,136 @@
+# caddy-ts
+
+**Simplified homelab hosting: describe each app in a TOML file, and one deploy script sets up its container and Caddy route.**
+
+Think Docker Compose, Traefik and a Tailscale sidecar, collapsed into TOML files, one deploy script and a rootless, daemonless runtime. Caddy gets its certificates through Tailscale and sits in front of rootless Podman containers. Services are reachable only from your tailnet; nothing is publicly exposed.
+
+`architecture.md` describes how it works and the conventions it assumes. Read it before changing anything structural.
+
+## If it were built from the usual parts
+
+| caddy-ts | The usual pieces |
+|---|---|
+| `app.toml` plus Quadlet unit | A `docker-compose.yml` service |
+| `deploy.sh` (pull, secrets, install, wait until ready, route) | `docker compose up -d` plus your own glue scripts |
+| `services.toml`, generated into a Caddyfile | Traefik or caddy-docker-proxy, discovering containers by labels |
+| Caddy with Tailscale certificates | A Tailscale sidecar per service, or TSDProxy |
+| Rootless Podman and systemd user units | The Docker daemon, run as root, with restart policies |
+
+## Where it is stronger
+
+- **No daemon socket:** label-based proxies read the Docker socket, which gives the proxy root-equivalent reach. Here nothing touches a socket, and only Caddy is root.
+- **One hostname:** one machine name and one proxy, instead of a sidecar or tailnet node per service.
+- **Real lifecycle:** systemd supervises each app, and `deploy.sh` waits until the unit is active and its port answers before it reloads Caddy.
+- **Declarations are plain files:** the route and the app are TOML you can read and version, not labels buried in a compose file.
+
+The tradeoff is that nothing is discovered automatically. Every app goes through a deploy step, and that is what makes it repeatable.
+
+## Getting started
+
+Prerequisites: a Debian/Ubuntu-based distro with systemd and sudo, Tailscale
+installed and connected (`tailscale status` works), and HTTPS enabled for your
+tailnet — Tailscale admin console, DNS page, "Enable HTTPS".
+
+**1. Install the host side.** Run as your normal user, not root. It verifies
+Tailscale, installs Podman and Go, builds Caddy with the Tailscale plugin, and
+starts it. Idempotent, so it is safe to re-run.
+
+```bash
+bash caddy-ts/install.sh
+```
+
+**2. Create the route registry.**
+
+```bash
+mkdir -p ~/.config/caddy-ts
+cp caddy-ts/services.toml ~/.config/caddy-ts/
+```
+
+**3. Add a route.** Edit `~/.config/caddy-ts/services.toml`, then regenerate:
+
+```toml
+[services.myapp]
+port = 8080          # the loopback port your app listens on
+strip = true         # strip /myapp before forwarding
+```
+
+```bash
+sudo bash caddy-ts/regen.sh
+```
+
+Your app is now at `https://<machine>.<tailnet>.ts.net/myapp/`, and
+`https://<machine>.<tailnet>.ts.net/` serves a generated index of everything
+registered.
+
+For an app that cannot live under a sub-path — most can't, if their HTML
+references assets from the root — give it its own port instead:
+
+```toml
+[services.myapp]
+port = 8080
+https_port = 8443
+```
+
+## Packaging an app
+
+`apps/deploy.sh` builds or pulls an image, installs Quadlet units, waits for the
+app to come up, registers its route, and reloads Caddy — once per run, however
+many apps you pass it.
+
+Create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
+
+```bash
+bash apps/deploy.sh <name>
+bash apps/deploy.sh            # with no arguments, lists available apps
+```
+
+`apps/zimi/` is included as a worked example: a published image, routed to its
+own HTTPS port, running under `UserNS=keep-id` so bind-mounted data stays owned
+by you. Copy the pair and edit.
+
+Note its `extra_dirs`. Podman will not create a missing bind-mount source — it
+fails with `statfs ...: no such file or directory` — and `deploy.sh` only makes
+`config/` and `data/` by itself. Any other host directory a unit mounts has to
+be declared, or the app works on your machine and fails on a clean one.
+
+The `app.toml` keys and what a run does are documented in
+`architecture.md` under "Packaging an app".
+
+## Layout
+
+```
+caddy-ts/install.sh         one-shot host setup
+caddy-ts/gen-caddyfile.py   services.toml -> /etc/caddy/Caddyfile
+caddy-ts/regen.sh           sudo wrapper: regenerate and reload
+caddy-ts/services.toml      example registry
+apps/deploy.sh              generic app deployment driver
+apps/read-app-toml.py       parses app.toml for deploy.sh
+apps/zimi/                  worked example app
+
+~/.config/caddy-ts/services.toml   the live registry
+~/.config/containers/systemd/      installed Quadlet units
+~/srv/<app>/                       per-app state
+```
+
+## Day to day
+
+```bash
+sudo bash caddy-ts/regen.sh            # after editing services.toml
+systemctl --user status <name>.service
+journalctl --user -u <name>.service -n 40
+systemctl status caddy
+```
+
+The generated Caddyfile is validated with `caddy validate` before it replaces
+the live one, so a bad edit fails loudly and leaves the running config alone.
+
+## One thing not to change
+
+The Caddy systemd unit deliberately has no `User=` line, so Caddy runs as root.
+A non-root Caddy cannot ask `tailscaled` for a certificate unless you also set
+`TS_PERMIT_CERT_UID=caddy` in `/etc/default/tailscaled` and restart it. Adding
+`User=caddy` on its own breaks HTTPS immediately.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
