@@ -41,6 +41,20 @@ When a deploy fails and `nav doctor <name>` says "No known problem matched", fix
 
 A new lint for `<name>.container` or `app.toml` goes in `check_app` in the same file, as an error, warning or info line, and must come from the checklist above.
 
+## Teaching mode
+
+If the person asks to be shown how it works ("teach me", "explain as you go", "walk me through it"), do the same job but narrate it. You still drive: you run every command and write every file. They watch and learn `nav`.
+
+Annotate in short lines, as you go:
+
+- **What you found, and where.** Say which source gave each fact: "The Dockerfile has `EXPOSE 8080` on line 14, so `backend_port = 8080`." "The README says data lives in `/data`, so that becomes a `Volume=` under `%h/srv/<name>/`."
+- **How the pieces connect.** Once the files exist, say it in one pass: `app.toml` describes the app, the `.container` is the container's real definition, `deploy.sh` installs the unit and systemd runs it, then the route is registered and Caddy reloads.
+- **Each `nav` command, before and after.** Say what you are about to run and why, run it, then read the output aloud: which lines are errors, warnings or info, and what each means.
+- **Each failure, by layer.** When something breaks, say where it surfaced: the unit file (`nav check`), the build or pull, systemd starting the unit, the app answering on its port, or Caddy routing to it. Then show what `nav doctor` said, why it likely happened, and the fix you are making.
+- **What is new to this system.** If the failure had no `doctor` match, say so, then add the rule (see above) and point out the row you added.
+
+Keep each note to a sentence or two, use the person's app as the example, and don't lecture about things they didn't hit. When it is deployed, finish with a three-line recap: what the app needed, what you changed from the zimi example, and what broke.
+
 ## Rules
 
 - Do not edit the Caddyfile. It is generated from `services.toml`.
