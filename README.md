@@ -185,7 +185,7 @@ It also checks state: whether Quadlet generated the unit at all, and whether the
 4. Run `nav doctor <name> --log saved.txt` and confirm the row matches. Rules are case-insensitive.
 5. Commit the row with the fix.
 
-Rules are hints, not fixes: they say what to check, never change anything. New lints for `nav check` go in `check_app` the same way.
+`doctor` only prints advice. It never edits files or restarts anything, so it is always safe to run. New lints for `nav check` go in `check_app` the same way.
 
 ## Layout
 
