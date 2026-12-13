@@ -150,7 +150,7 @@ The root of your host, `https://<machine>.<tailnet>.ts.net/`, serves a generated
 
 The dot comes from a check your browser runs against each app: green means something answered. It doesn't confirm the app is healthy. The page is deliberately plain, and `render_index()` in `caddy-ts/gen-caddyfile.py` is where to extend it.
 
-## The navigator
+## Navigator
 
 `nav`, the navigator (`tools/nav.py`), wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
 
