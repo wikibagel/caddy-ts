@@ -46,7 +46,21 @@ mkdir -p ~/.config/caddy-ts
 cp caddy-ts/services.toml ~/.config/caddy-ts/
 ```
 
-**3. Add a route.** Edit `~/.config/caddy-ts/services.toml`, then regenerate:
+**3. Deploy an app.** The included example, [zimi](apps/zimi/), can be deployed as is. This pulls its image, installs its Quadlet unit, starts it, waits until it answers, registers its route and reloads Caddy (it asks for sudo once, for Caddy):
+
+```bash
+bash apps/deploy.sh zimi
+```
+
+Zimi is now at `https://<machine>.<tailnet>.ts.net:8444/`, and
+`https://<machine>.<tailnet>.ts.net/` serves a generated index of everything
+registered. The script prints the exact address when it finishes.
+
+To package your own app, see [Packaging an app](#packaging-an-app).
+
+### Routing something you already run
+
+For a service that is already listening on a loopback port, skip `deploy.sh` and add the route by hand. Edit `~/.config/caddy-ts/services.toml`, then regenerate:
 
 ```toml
 [services.myapp]
@@ -58,9 +72,7 @@ strip = true         # strip /myapp before forwarding
 sudo bash caddy-ts/regen.sh
 ```
 
-Your app is now at `https://<machine>.<tailnet>.ts.net/myapp/`, and
-`https://<machine>.<tailnet>.ts.net/` serves a generated index of everything
-registered.
+It is now at `https://<machine>.<tailnet>.ts.net/myapp/`.
 
 For an app that cannot live under a sub-path — most can't, if their HTML
 references assets from the root — give it its own port instead:
