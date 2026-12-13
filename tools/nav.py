@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-explorer-cts - package and debug caddy-ts apps.
+nav (navigator) - package and debug caddy-ts apps.
 
-  explorer-cts pack NAME --run "podman run ..."    draft apps/NAME/ from a run command
-  explorer-cts pack NAME --compose FILE            ...or from a compose file (uses podlet)
-  explorer-cts check NAME                          lint the unit and app.toml
-  explorer-cts deploy NAME [--force]               check, then apps/deploy.sh NAME
-  explorer-cts status NAME                         unit state, port and recent log lines
-  explorer-cts logs NAME [-f] [-n N]               the unit's journal
-  explorer-cts doctor NAME [--log FILE]            plain-language hints for failures
+  nav pack NAME --run "podman run ..."    draft apps/NAME/ from a run command
+  nav pack NAME --compose FILE            ...or from a compose file (uses podlet)
+  nav check NAME                          lint the unit and app.toml
+  nav deploy NAME [--force]               check, then apps/deploy.sh NAME
+  nav status NAME                         unit state, port and recent log lines
+  nav logs NAME [-f] [-n N]               the unit's journal
+  nav doctor NAME [--log FILE]            plain-language hints for failures
 
 Standard library only. `pack` needs podlet on PATH. Everything that talks to
 systemd must run on the host, as your normal user.
@@ -25,7 +25,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-PROG = "explorer-cts"
+PROG = "nav"
 ROOT = Path(__file__).resolve().parent.parent
 APPS = ROOT / "apps"
 

@@ -150,16 +150,16 @@ The root of your host, `https://<machine>.<tailnet>.ts.net/`, serves a generated
 
 The dot comes from a check your browser runs against each app: green means something answered. It doesn't confirm the app is healthy. The page is deliberately plain, and `render_index()` in `caddy-ts/gen-caddyfile.py` is where to extend it.
 
-## The packaging helper
+## The navigator
 
-`tools/explorer-cts.py` wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
+`nav`, the navigator (`tools/nav.py`), wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
 
 ```bash
-python3 tools/explorer-cts.py pack myapp --run "podman run -p 8080:8080 docker.io/me/myapp" --https-port 8445
-python3 tools/explorer-cts.py check myapp     # lint the unit and app.toml against the checklist
-python3 tools/explorer-cts.py deploy myapp    # check, then apps/deploy.sh
-python3 tools/explorer-cts.py status myapp    # unit state, port, recent log lines
-python3 tools/explorer-cts.py doctor myapp    # plain-language hints for a failing app
+python3 tools/nav.py pack myapp --run "podman run -p 8080:8080 docker.io/me/myapp" --https-port 8445
+python3 tools/nav.py check myapp     # lint the unit and app.toml against the checklist
+python3 tools/nav.py deploy myapp    # check, then apps/deploy.sh
+python3 tools/nav.py status myapp    # unit state, port, recent log lines
+python3 tools/nav.py doctor myapp    # plain-language hints for a failing app
 ```
 
 `pack` drafts `apps/myapp/` from a `podman run` command or compose file. `doctor` matches the journal against known failures and says what to check; with nothing matched it shows the last log lines. Add a row to `RULES` in the script for each new platform failure you meet.
@@ -174,7 +174,7 @@ caddy-ts/services.toml      example registry
 apps/deploy.sh              generic app deployment driver
 apps/read-app-toml.py       parses app.toml for deploy.sh
 apps/zimi/                  worked example app
-tools/explorer-cts.py       packaging helper: pack, check, deploy, status, logs, doctor
+tools/nav.py                 the navigator: pack, check, deploy, status, logs, doctor
 
 ~/.config/caddy-ts/services.toml   the live registry
 ~/.config/containers/systemd/      installed Quadlet units

@@ -16,8 +16,8 @@ Given an app (a Dockerfile, an image name, or its docs), produce two files in `a
 1. Read the app's Dockerfile or docs. Find the image (or that there is none), the listening port, the volumes, the environment variables, which of those are secrets, and whether it supports a base path.
 2. Copy `apps/zimi/` as the worked example and edit it. Do not start from a blank file.
 3. Write `app.toml`. Use only the keys documented in `architecture.md` under "Packaging an app"; unknown keys are rejected.
-4. Write `<name>.container`. Go through the checklist below, then run `python3 tools/explorer-cts.py check <name>`. Fix every error it reports.
-5. Deploy with `bash apps/deploy.sh <name>` (or `python3 tools/explorer-cts.py deploy <name>`, which checks first). If it fails, run `python3 tools/explorer-cts.py doctor <name>` and read the hints, then check `systemctl --user status <name>.service` and `journalctl --user -u <name>.service -n 40`.
+4. Write `<name>.container`. Go through the checklist below, then run `python3 tools/nav.py check <name>`. Fix every error it reports.
+5. Deploy with `bash apps/deploy.sh <name>` (or `python3 tools/nav.py deploy <name>`, which checks first). If it fails, run `python3 tools/nav.py doctor <name>` and read the hints, then check `systemctl --user status <name>.service` and `journalctl --user -u <name>.service -n 40`.
 
 ## Unit file checklist
 
