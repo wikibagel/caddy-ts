@@ -77,7 +77,9 @@ https_port = 8443
 app to come up, registers its route, and reloads Caddy — once per run, however
 many apps you pass it.
 
-Create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
+I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route.
+
+By hand, create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
 
 ```bash
 bash apps/deploy.sh <name>
