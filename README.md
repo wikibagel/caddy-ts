@@ -174,7 +174,7 @@ caddy-ts/services.toml      example registry
 apps/deploy.sh              generic app deployment driver
 apps/read-app-toml.py       parses app.toml for deploy.sh
 apps/zimi/                  worked example app
-tools/nav.py                 the navigator: pack, check, deploy, status, logs, doctor
+tools/nav.py                the navigator: pack, check, deploy, status, logs, doctor
 
 ~/.config/caddy-ts/services.toml   the live registry
 ~/.config/containers/systemd/      installed Quadlet units
