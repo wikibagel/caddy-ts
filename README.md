@@ -77,7 +77,7 @@ https_port = 8443
 app to come up, registers its route, and reloads Caddy — once per run, however
 many apps you pass it.
 
-I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route.
+I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route. Any agent can take that role; [`AGENTS.md`](AGENTS.md) has the instructions.
 
 By hand, create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
 
@@ -94,6 +94,24 @@ Note its `extra_dirs`. Podman will not create a missing bind-mount source — it
 fails with `statfs ...: no such file or directory` — and `deploy.sh` only makes
 `config/` and `data/` by itself. Any other host directory a unit mounts has to
 be declared, or the app works on your machine and fails on a clean one.
+
+### Unit file checklist
+
+Whoever writes the `.container` file, a person or an agent, check these before deploying:
+
+- `PublishPort=127.0.0.1:<port>:<port>`, never a bare port
+- No secrets in `Environment=` lines; declare them in `secrets_env` and read them from a file at runtime
+- Volumes under `%h/srv/<name>/` with `:Z`, and any extra host directory listed in `extra_dirs`
+- Files on the host stay yours: `UserNS=keep-id:uid=...,gid=...`, or run as container-root
+- `Restart=on-failure`, and a generous `TimeoutStartSec` for a slow first boot
+- No `After=network-online.target`; it does nothing in a user unit
+- Behind the proxy: set a base path, the `Host` header handling and the trusted proxy where the app needs them (see Gotchas in `architecture.md`)
+
+### Writing Quadlet units
+
+- [podman-systemd.unit(5)](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html): the file types, search paths and how units are generated
+- [podman-container.unit(5)](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html): every `[Container]` option, with its `podman run` equivalent
+- [podlet](https://github.com/containers/podlet): generates Quadlet files from `podman run` commands and compose files, a useful first draft
 
 The `app.toml` keys and what a run does are documented in
 `architecture.md` under "Packaging an app".
