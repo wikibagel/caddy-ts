@@ -132,6 +132,12 @@ Whoever writes the `.container` file, a person or an agent, check these before d
 The `app.toml` keys and what a run does are documented in
 `architecture.md` under "Packaging an app".
 
+## The index page
+
+The root of your host, `https://<machine>.<tailnet>.ts.net/`, serves a generated page listing every registered app, each with a status dot. It's built from `services.toml` each time the Caddyfile is regenerated, so a new app appears without any extra step.
+
+The dot comes from a check your browser runs against each app: green means something answered. It doesn't confirm the app is healthy. The page is deliberately plain, and `render_index()` in `caddy-ts/gen-caddyfile.py` is where to extend it.
+
 ## Layout
 
 ```
