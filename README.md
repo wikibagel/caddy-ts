@@ -23,6 +23,10 @@ What sets it apart:
 | `services.toml`, generated into a Caddyfile | Traefik or caddy-docker-proxy, discovering containers by labels |
 | Caddy with Tailscale certificates | A Tailscale sidecar per service, or TSDProxy |
 | Rootless Podman and systemd user units | The Docker daemon, run as root, with restart policies |
+| `nav pack` (drafts the files from a `podman run` or compose file) | Hand-converting a compose file, or running `podlet` yourself |
+| `nav check` (lints the unit and `app.toml` before deploy) | Finding out from a failed start, or a `hadolint`-style linter plus your own notes |
+| `nav doctor` (plain-language hints from the journal) | Reading `journalctl` and searching the error text |
+| `AGENTS.md` and teaching mode | A runbook you follow by hand |
 
 ## Where caddy-ts is stronger
 
@@ -30,8 +34,11 @@ What sets it apart:
 - **One hostname:** one machine name and one proxy, instead of a sidecar or tailnet node per service.
 - **Real lifecycle:** systemd supervises each app, and `deploy.sh` waits until the unit is active and its port answers before it reloads Caddy.
 - **Declarations are plain files:** the route and the app are TOML you can read and version, not labels buried in a compose file.
+- **Guardrails before deploy:** `nav check` lints the unit against the checklist and `nav deploy` refuses to continue on errors, so mistakes like a public port or a missing bind-mount folder are caught before anything starts.
+- **Errors in plain language:** `nav doctor` matches the journal against known platform failures and says what to check. Every failure you fix can become a new rule, so the tool gets better as you use it.
+- **An agent can do the packaging, and teach it:** `AGENTS.md` gives any agent the steps and rules, and teaching mode narrates them until you no longer need it.
 
-The tradeoff is that nothing is discovered automatically. Every app goes through a deploy step, and that is what makes it repeatable.
+The tradeoff is that nothing is discovered automatically. Every app goes through a deploy step, and that is what makes it repeatable. `nav doctor` only knows the failures that have been added to it.
 
 ## Getting started
 
