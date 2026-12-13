@@ -187,6 +187,20 @@ It also checks state: whether Quadlet generated the unit at all, and whether the
 
 `doctor` only prints advice. It never edits files or restarts anything, so it is always safe to run. New lints for `nav check` go in `check_app` the same way.
 
+### Teaching mode
+
+Ask the agent to teach you ("walk me through it", "explain as you go") and it does the same packaging job, but narrates it. It still drives: it runs every command and writes every file, and you watch. As it goes, it says:
+
+- **What it found, and where.** For example, "the Dockerfile exposes 8080 on line 14, so `backend_port = 8080`."
+- **How the pieces connect.** `app.toml` describes the app, the unit file is the container's real definition, `deploy.sh` installs it, systemd runs it, then the route is registered and Caddy reloads.
+- **Each `nav` command.** What it is about to run and why, then what the output means.
+- **Each failure, by layer.** Whether it surfaced in the unit file, the pull or build, systemd, the app's port or Caddy, what `nav doctor` said, and the fix.
+- **A new `doctor` rule**, when nothing matched, so the next failure of that kind gets a hint.
+
+It ends with a three-line recap: what the app needed, what changed from the zimi example, and what broke.
+
+The aim is that you stop needing it. After a few apps you know the steps and can read the output: `nav pack` drafts the files, `nav check` lints them, `nav deploy` ships them, and `nav doctor` explains a failure. From there the agent is optional. `nav` and the checklist do the work, and the agent is just a faster way to draft the unit file.
+
 ## Layout
 
 ```
