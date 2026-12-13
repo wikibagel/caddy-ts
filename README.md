@@ -86,6 +86,17 @@ bash apps/deploy.sh <name>
 bash apps/deploy.sh            # with no arguments, lists available apps
 ```
 
+> **What `deploy.sh` actually does**
+>
+> It doesn't run `podman run`. It prepares everything, and systemd creates the container:
+>
+> 1. **Get the image.** It pulls a published image (`image_source = "registry"`) or downloads the source and builds it with `podman build`. A source build needs a Dockerfile in the source.
+> 2. **Install the Quadlet unit.** It copies your `.container` file into `~/.config/containers/systemd/` and runs `systemctl --user daemon-reload`. Quadlet turns that file into a systemd service.
+> 3. **Start it.** `systemctl --user restart <name>.service` makes systemd create and run the container from that unit. Podman only does so because the unit tells it to.
+> 4. **Wait and route.** It waits until the unit is active and the port answers, then registers the route and reloads Caddy.
+>
+> So the unit file is the real definition of the container, and `deploy.sh` is the driver that gets the image, installs the unit and starts the service. That's also why containers survive reboots and get restarted by systemd, with no Docker daemon involved.
+
 `apps/zimi/` is included as a worked example: a published image, routed to its
 own HTTPS port, running under `UserNS=keep-id` so bind-mounted data stays owned
 by you. Copy the pair and edit.
