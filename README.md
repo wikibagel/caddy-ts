@@ -70,11 +70,11 @@ The route entry decides where the app lives. Compare a sub-path route with zimi'
 
 | | Sub-path | Own port (zimi) |
 |---|---|---|
-| Route entry | `[services.myapp]`<br>`port = 8080`<br>`strip = true` | `[services.zimi]`<br>`port = 8899`<br>`strip = true`<br>`https_port = 8444` |
+| Route entry | `[services.myapp]`<br>`port = 8080`<br>`strip = true` | `[services.zimi]`<br>`port = 8899`<br>`https_port = 8444` |
 | Address | `https://<machine>.<tailnet>.ts.net/myapp/` | `https://<machine>.<tailnet>.ts.net:8444/` |
 | Use when | the app works under a path prefix | the app's HTML references assets from the root, which is most apps |
 
-`port` is the loopback port the app listens on. `strip = true` removes the `/myapp` prefix before forwarding. `https_port` is what moves the app off the shared path and onto a port of its own.
+`port` is the loopback port the app listens on. `strip = true` removes the `/myapp` prefix before forwarding, and does not apply to an app on its own port. `https_port` is what moves the app off the shared path and onto a port of its own.
 
 ## Packaging an app
 
