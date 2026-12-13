@@ -104,12 +104,13 @@ An `https_port` gives them one. The main address's root belongs to the index pag
 app to come up, registers its route, and reloads Caddy — once per run, however
 many apps you pass it.
 
-I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route. Any agent can take that role; [`AGENTS.md`](AGENTS.md) has the instructions.
+I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route. Any agent can take that role; [`AGENTS.md`](AGENTS.md) has the instructions. Either way, [`nav`](#navigator) covers the packaging steps: `nav pack` drafts the files from a `podman run` command or compose file, `nav check` lints them before you deploy, and `nav doctor` explains a failure.
 
 By hand, create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
 
 ```bash
-bash apps/deploy.sh <name>
+nav check <name>               # lint the files first
+bash apps/deploy.sh <name>     # or: nav deploy <name>, which checks first
 bash apps/deploy.sh            # with no arguments, lists available apps
 ```
 
