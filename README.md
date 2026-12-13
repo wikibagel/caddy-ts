@@ -103,7 +103,7 @@ bash apps/deploy.sh            # with no arguments, lists available apps
 bash apps/deploy.sh zimi
 ```
 
-[Zimi](https://github.com/epheterson/Zimi) is a server that makes Kiwix ZIM files (offline copies of Wikipedia and other sites) searchable and browsable in a web UI. It uses a published image, is routed to its own HTTPS port, and runs under `UserNS=keep-id` so bind-mounted data stays owned by you. To package another app, copy the `apps/zimi/` folder to `apps/<name>/`, rename `zimi.container` to `<name>.container`, and change the values in both files (`app.toml` and the unit) to match your app.
+[Zimi](https://github.com/epheterson/Zimi) is a server that makes Kiwix ZIM files (offline copies of Wikipedia and other sites) searchable and browsable in a web UI. It uses a published image, is routed to its own HTTPS port, and runs under `UserNS=keep-id` so bind-mounted data stays owned by you. It also works as a template for your own app: copy the `apps/zimi/` folder, rename it and `zimi.container` after your app, and edit the values inside `app.toml` and the unit.
 
 Note its `extra_dirs`. Podman will not create a missing bind-mount source — it
 fails with `statfs ...: no such file or directory` — and `deploy.sh` only makes
