@@ -154,12 +154,14 @@ The dot comes from a check your browser runs against each app: green means somet
 
 `nav`, navigator (`tools/nav.py`), wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
 
+`install.sh` links it to `~/.local/bin/nav`. On a machine that's already installed, run `chmod +x tools/nav.py && ln -sf "$PWD/tools/nav.py" ~/.local/bin/nav` from the repo.
+
 ```bash
-python3 tools/nav.py pack myapp --run "podman run -p 8080:8080 docker.io/me/myapp" --https-port 8445
-python3 tools/nav.py check myapp     # lint the unit and app.toml against the checklist
-python3 tools/nav.py deploy myapp    # check, then apps/deploy.sh
-python3 tools/nav.py status myapp    # unit state, port, recent log lines
-python3 tools/nav.py doctor myapp    # plain-language hints for a failing app
+nav pack myapp --run "podman run -p 8080:8080 docker.io/me/myapp" --https-port 8445
+nav check myapp     # lint the unit and app.toml against the checklist
+nav deploy myapp    # check, then apps/deploy.sh
+nav status myapp    # unit state, port, recent log lines
+nav doctor myapp    # plain-language hints for a failing app
 ```
 
 `pack` drafts `apps/myapp/` from a `podman run` command or compose file. `doctor` matches the journal against known failures and says what to check; with nothing matched it shows the last log lines. Add a row to `RULES` in the script for each new platform failure you meet.

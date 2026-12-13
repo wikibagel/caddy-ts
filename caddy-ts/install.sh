@@ -13,6 +13,7 @@
 #   6. Creates /etc/caddy/ and an initial Caddyfile
 #   7. Installs and starts the caddy systemd service
 #   8. Enables loginctl linger so your Podman user services survive logout
+#   9. Links tools/nav.py as ~/.local/bin/nav
 
 set -euo pipefail
 
@@ -252,7 +253,20 @@ else
 fi
 
 # ============================================================
-# 7. Summary
+# 7. nav on PATH
+# ============================================================
+hr
+NAV_SRC="$(cd "${SCRIPT_DIR}/.." && pwd)/tools/nav.py"
+NAV_LINK="${HOME}/.local/bin/nav"
+if [[ -f "${NAV_SRC}" ]]; then
+    chmod +x "${NAV_SRC}"
+    mkdir -p "${HOME}/.local/bin"
+    ln -sf "${NAV_SRC}" "${NAV_LINK}"
+    info "nav linked: ${NAV_LINK} -> ${NAV_SRC}"
+fi
+
+# ============================================================
+# 8. Summary
 # ============================================================
 hr
 printf '\n'
