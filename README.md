@@ -122,11 +122,12 @@ Whoever writes the `.container` file, a person or an agent, check these before d
 - No `After=network-online.target`; it does nothing in a user unit
 - Behind the proxy: set a base path, the `Host` header handling and the trusted proxy where the app needs them (see Gotchas in `architecture.md`)
 
-### Writing Quadlet units
+### Resources on writing Quadlet units
 
 - [podman-systemd.unit(5)](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html): the file types, search paths and how units are generated
 - [podman-container.unit(5)](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html): every `[Container]` option, with its `podman run` equivalent
 - [podlet](https://github.com/containers/podlet): generates Quadlet files from `podman run` commands and compose files, a useful first draft
+- [Deep Dive: How To Install Podman and Setup Quadlets (Rootless Guide)](https://www.youtube.com/watch?v=3lHFxnh2rJg): a video walkthrough of rootless Podman with Quadlets
 
 The `app.toml` keys and what a run does are documented in
 `architecture.md` under "Packaging an app".
