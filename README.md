@@ -74,7 +74,14 @@ The route entry decides where the app lives. Compare a sub-path route with zimi'
 | Address | `https://<machine>.<tailnet>.ts.net/myapp/` | `https://<machine>.<tailnet>.ts.net:8444/` |
 | Use when | the app works under a path prefix | the app's HTML references assets from the root, which is most apps |
 
-`port` is the loopback port the app listens on. `strip = true` removes the `/myapp` prefix before forwarding, and does not apply to an app on its own port. `https_port` is what moves the app off the shared path and onto a port of its own.
+Two ports appear in an entry:
+
+- `port` is the loopback port the app listens on. It is in every entry, and visitors never see it.
+- `https_port` is the public port Caddy opens for the app. Leave it out and the app is served under a sub-path on the main address. Set it and the app lives at the root of its own port, with no path prefix.
+
+Why that matters: with `strip = true`, Caddy removes the `/myapp` prefix, so the app believes it lives at `/`. Its pages still link to `/static/logo.png`, which the browser resolves against the host root, where no route exists, and it 404s. Apps with relative links, or a base-path setting, work fine under a prefix. Apps without them need a root of their own.
+
+An `https_port` gives them one. The main address's root belongs to the index page and is shared by every sub-path app, but each port is a separate root, so apps on their own ports never compete for `/`. Each needs a distinct `https_port`, and `strip` does not apply to them.
 
 ## Packaging an app
 
