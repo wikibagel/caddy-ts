@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""
+explorer-cts - package and debug caddy-ts apps.
+
+  explorer-cts pack NAME --run "podman run ..."    draft apps/NAME/ from a run command
+  explorer-cts pack NAME --compose FILE            ...or from a compose file (uses podlet)
+  explorer-cts check NAME                          lint the unit and app.toml
+  explorer-cts deploy NAME [--force]               check, then apps/deploy.sh NAME
+  explorer-cts status NAME                         unit state, port and recent log lines
+  explorer-cts logs NAME [-f] [-n N]               the unit's journal
+  explorer-cts doctor NAME [--log FILE]            plain-language hints for failures
+
+Standard library only. `pack` needs podlet on PATH. Everything that talks to
+systemd must run on the host, as your normal user.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+PROG = "explorer-cts"
+ROOT = Path(__file__).resolve().parent.parent
+APPS = ROOT / "apps"
+
+# Keys apps/read-app-toml.py accepts; keep in step with architecture.md.
+ALLOWED_KEYS = {
+    "app_name", "image_source", "image", "image_tag", "extra_images",
+    "source_tarball", "patch_dockerfile", "route_name", "backend_port",
+    "https_port", "strip_prefix", "host_header", "secrets_env",
+    "config_files", "extra_dirs", "start_timeout",
+}
+SECRET_WORDS = re.compile(r"(PASS|SECRET|TOKEN|KEY|CREDENTIAL)", re.I)
+SRV = "%h/srv/"
+
+
+def die(msg):
+    print(f"{PROG}: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def sh(*argv, env=None):
+    r = subprocess.run(argv, capture_output=True, text=True, env=env)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+# ---------------------------------------------------------------- parsing
+
+def parse_unit(text):
+    """Return [(section, key, value)]; repeated keys (Volume=) stay separate."""
+    section, items = "", []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+        elif "=" in line:
+            k, v = line.split("=", 1)
+            items.append((section, k.strip(), v.strip()))
+    return items
+
+
+def values(items, key):
+    return [v for _, k, v in items if k == key]
+
+
+def host_port(spec):
+    """Host port of a PublishPort= value, or None."""
+    parts = spec.split("/")[0].split(":")
+    try:
+        if len(parts) == 3:
+            return int(parts[1])
+        return int(parts[0])
+    except ValueError:
+        return None
+
+
+def srv_dirs(items, name):
+    """Bind-mount sources under %h/srv/ that deploy.sh does not create itself."""
+    made = (f"{name}/config", f"{name}/data")
+    found = []
+    for v in values(items, "Volume"):
+        src = v.split(":")[0]
+        if src.startswith(SRV):
+            rel = src[len(SRV):].rstrip("/")
+            if not any(rel == m or rel.startswith(m + "/") for m in made):
+                found.append(rel)
+    return found
+
+
+# ---------------------------------------------------------------- check
+
+def check_app(name):
+    """Return [(level, message)]; level is error, warn or info."""
+    f = []
+    d = APPS / name
+    unit_path, toml_path = d / f"{name}.container", d / "app.toml"
+    if not unit_path.is_file():
+        return [("error", f"missing apps/{name}/{name}.container")]
+    items = parse_unit(unit_path.read_text())
+
+    cfg = {}
+    if toml_path.is_file():
+        try:
+            cfg = tomllib.loads(toml_path.read_text())
+        except tomllib.TOMLDecodeError as e:
+            f.append(("error", f"app.toml does not parse: {e}"))
+        bad = sorted(set(cfg) - ALLOWED_KEYS)
+        if bad:
+            f.append(("error", f"app.toml has unknown key(s): {', '.join(bad)}"))
+    else:
+        f.append(("error", f"missing apps/{name}/app.toml"))
+
+    if not values(items, "Image"):
+        f.append(("error", "no Image= in [Container]"))
+    else:
+        img = values(items, "Image")[0]
+        if ":" not in img.rsplit("/", 1)[-1] or img.endswith(":latest"):
+            f.append(("info", f"image {img} is not pinned to a version tag"))
+
+    ports = values(items, "PublishPort")
+    if not ports:
+        f.append(("error", "no PublishPort=: the route has nothing to reach"))
+    for p in ports:
+        if not p.startswith("127.0.0.1:"):
+            f.append(("error", f"PublishPort={p} is not loopback-only; "
+                               f"use 127.0.0.1:<port>:<port>"))
+    hosts = {host_port(p) for p in ports} - {None}
+    if cfg and hosts and cfg.get("backend_port") not in hosts:
+        f.append(("error", f"app.toml backend_port={cfg.get('backend_port')} "
+                           f"matches no PublishPort host port ({sorted(hosts)})"))
+
+    for e in values(items, "Environment"):
+        key, _, val = e.partition("=")
+        if val and SECRET_WORDS.search(key):
+            f.append(("warn", f"Environment={key}=... looks like a secret; "
+                              f"use secrets_env in app.toml instead"))
+
+    extra = set(cfg.get("extra_dirs", []))
+    for v in values(items, "Volume"):
+        parts = v.split(":")
+        src = parts[0]
+        if not (src.startswith("/") or src.startswith("%h") or src.startswith("~")):
+            continue  # a named volume
+        opts = parts[2].split(",") if len(parts) > 2 else []
+        if "Z" not in opts and "z" not in opts:
+            f.append(("warn", f"Volume={v} has no :Z label"))
+        if not src.startswith(SRV):
+            f.append(("warn", f"Volume source {src} is outside %h/srv/"))
+    for rel in srv_dirs(items, name):
+        if rel not in extra:
+            f.append(("error", f"bind-mount source {SRV}{rel} is not in extra_dirs; "
+                               f"Podman will not create it"))
+
+    if not values(items, "UserNS"):
+        f.append(("info", "no UserNS=; add keep-id if the app writes to bind mounts "
+                          "you want to own"))
+    restart = values(items, "Restart")
+    if not restart:
+        f.append(("warn", "no Restart=; add Restart=on-failure"))
+    if not values(items, "TimeoutStartSec"):
+        f.append(("info", "no TimeoutStartSec=; a slow first pull may time out"))
+    if any("network-online.target" in v for v in values(items, "After")):
+        f.append(("warn", "After=network-online.target does nothing in a user unit"))
+    if not values(items, "WantedBy"):
+        f.append(("warn", "no [Install] WantedBy=default.target; it will not start at login"))
+
+    # Optional: let Quadlet itself validate the file.
+    exe = next((p for p in ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet")
+                if os.access(p, os.X_OK)), None)
+    if exe:
+        env = dict(os.environ, QUADLET_UNIT_DIRS=str(d))
+        rc, out = sh(exe, "-dryrun", "-user", env=env)
+        if rc != 0:
+            f.append(("error", "quadlet dry-run failed: " + out.splitlines()[-1]
+                      if out else "quadlet dry-run failed"))
+    return f
+
+
+def report(findings):
+    order = {"error": 0, "warn": 1, "info": 2}
+    for level, msg in sorted(findings, key=lambda x: order[x[0]]):
+        print(f"  {level.upper():<5}  {msg}")
+    errors = sum(1 for lv, _ in findings if lv == "error")
+    warns = sum(1 for lv, _ in findings if lv == "warn")
+    print(f"{errors} error(s), {warns} warning(s)")
+    return 1 if errors else 0
+
+
+# ---------------------------------------------------------------- pack
+
+def cmd_pack(a):
+    if not shutil.which("podlet"):
+        die("podlet not found. Install it with `cargo install podlet`, or take a "
+            "release binary from https://github.com/containers/podlet")
+    d = APPS / a.name
+    unit_path, toml_path = d / f"{a.name}.container", d / "app.toml"
+    if (unit_path.exists() or toml_path.exists()) and not a.force:
+        die(f"apps/{a.name}/ already has files; use --force to overwrite")
+
+    if a.run:
+        argv = shlex.split(a.run)
+        while argv and argv[0] in ("sudo", "docker", "podman"):
+            argv.pop(0)
+        if argv and argv[0] == "run":
+            argv.pop(0)
+        cmd = ["podlet", "-n", a.name, "podman", "run", *argv]
+    else:
+        cmd = ["podlet", "-n", a.name, "compose", a.compose]
+    rc, out = sh(*cmd)
+    if rc != 0:
+        die(f"podlet failed:\n{out}")
+    if out.count("[Container]") > 1:
+        print("note: the input defines several containers; split them into "
+              "separate apps or keep the one you need")
+
+    items = parse_unit(out)
+    image = (values(items, "Image") or [""])[0]
+    hosts = sorted({host_port(p) for p in values(items, "PublishPort")} - {None})
+    lines = [f"app_name = {json.dumps(a.name)}", 'image_source = "registry"']
+    if image:
+        lines.append(f"image = {json.dumps(image)}")
+    lines.append(f"route_name = {json.dumps(a.name)}")
+    if hosts:
+        lines.append(f"backend_port = {hosts[0]}")
+    else:
+        lines.append("# TODO backend_port = <loopback port the app listens on>")
+    if a.https_port:
+        lines.append(f"https_port = {a.https_port}")
+    else:
+        lines.append("strip_prefix = true")
+    lines.append("start_timeout = 180")
+    dirs = srv_dirs(items, a.name)
+    if dirs:
+        lines.append(f"extra_dirs = {json.dumps(dirs)}")
+
+    d.mkdir(parents=True, exist_ok=True)
+    unit_path.write_text(out + "\n")
+    toml_path.write_text("\n".join(lines) + "\n")
+    print(f"wrote apps/{a.name}/{a.name}.container and app.toml (drafts)")
+    print("checking the draft:")
+    report(check_app(a.name))
+    print(f"edit both files, then: {PROG} check {a.name} && {PROG} deploy {a.name}")
+
+
+def cmd_check(a):
+    sys.exit(report(check_app(a.name)))
+
+
+def cmd_deploy(a):
+    findings = check_app(a.name)
+    if report(findings) and not a.force:
+        die("fix the errors above, or pass --force")
+    sys.exit(subprocess.call(["bash", str(APPS / "deploy.sh"), a.name]))
+
+
+# ---------------------------------------------------------------- live state
+
+def need_systemd():
+    if not shutil.which("systemctl"):
+        die("systemctl not found; run this on the host")
+
+
+def backend_port(name):
+    try:
+        cfg = tomllib.loads((APPS / name / "app.toml").read_text())
+        return cfg.get("backend_port")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
+def port_answers(port):
+    try:
+        socket.create_connection(("127.0.0.1", int(port)), timeout=2).close()
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def unit_state(name):
+    rc, out = sh("systemctl", "--user", "show", f"{name}.service",
+                 "-p", "ActiveState", "-p", "SubState", "-p", "Result",
+                 "-p", "NRestarts")
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def journal(name, n):
+    return sh("journalctl", "--user", "-u", f"{name}.service",
+              "-n", str(n), "--no-pager", "-o", "cat")[1]
+
+
+def cmd_status(a):
+    need_systemd()
+    st = unit_state(a.name)
+    if not st:
+        die("could not read the unit state; is the user systemd session reachable?")
+    print(f"unit    {st.get('ActiveState', '?')} ({st.get('SubState', '?')}), "
+          f"restarts: {st.get('NRestarts', '?')}, result: {st.get('Result', '?')}")
+    port = backend_port(a.name)
+    if port:
+        print(f"port    {port} {'answers' if port_answers(port) else 'is not answering'}")
+    print("recent log lines:")
+    print(journal(a.name, 15))
+
+
+def cmd_logs(a):
+    need_systemd()
+    argv = ["journalctl", "--user", "-u", f"{a.name}.service", "-n", str(a.n)]
+    if a.follow:
+        argv.append("-f")
+    os.execvp(argv[0], argv)
+
+
+# ---------------------------------------------------------------- doctor
+
+# (pattern, hint). Match platform wording, never app names.
+RULES = [
+    (r"(statfs|lstat) .*no such file or directory",
+     "A bind-mount folder does not exist on the host and Podman will not create "
+     "it. Add it to extra_dirs in app.toml (or mkdir it), then redeploy."),
+    (r"permission denied",
+     "A file or folder is not accessible. Check UserNS=keep-id (or the "
+     "container's user), who owns the host folder, and the :Z label on Volume=."),
+    (r"address already in use|port is already allocated|bind: .*in use",
+     "The host port is taken. Another unit or program publishes it. Change "
+     "PublishPort and backend_port, or find the owner with: ss -ltnp"),
+    (r"start operation timed out|timed out waiting|timeout was reached",
+     "systemd gave up waiting. A first pull or build can be slow: raise "
+     "TimeoutStartSec= in the unit and start_timeout in app.toml."),
+    (r"exec format error",
+     "The image was built for a different CPU architecture. Look for a tag "
+     "that matches this machine (amd64 or arm64)."),
+    (r"manifest unknown|unable to pull|pull access denied|"
+     r"requested access to the resource is denied|image not known|"
+     r"repository does not exist",
+     "The image could not be pulled. Check the Image= name and tag, and "
+     "whether it needs a registry login."),
+    (r"newuidmap|newgidmap|not enough ids|insufficient ids|no subuid",
+     "Rootless user-namespace mapping failed. Check that your user has ranges "
+     "in /etc/subuid and /etc/subgid, then run: podman system migrate"),
+    (r"no space left on device",
+     "The disk is full. Check df -h and podman system df; podman image prune "
+     "can free space."),
+    (r"start request repeated too quickly|start-limit-hit",
+     "The unit crashed repeatedly and systemd stopped retrying. Read the log "
+     "lines above the first failure, then: systemctl --user reset-failed {name}.service"),
+    (r"container name .* is already in use",
+     "A container with this name already exists, often left by a manual "
+     "podman run. Remove it with: podman rm -f {name}"),
+    (r"unsupported key|invalid key|unknown key",
+     "Quadlet does not recognize an option in the .container file. Check the "
+     "spelling against podman-container.unit(5)."),
+    (r"invalid host header|disallowedhost|bad request.*host|csrf",
+     "The app is rejecting the Host header or origin. Check its base URL, "
+     "allowed hosts or trusted proxy setting, and host_header in app.toml."),
+]
+
+
+def cmd_doctor(a):
+    name = a.name
+    hints, state_hints = [], []
+    if a.log:
+        text = Path(a.log).read_text()
+    else:
+        need_systemd()
+        text = journal(name, 200)
+        rc, _ = sh("systemctl", "--user", "cat", f"{name}.service")
+        if rc != 0:
+            state_hints.append(
+                f"Quadlet has not generated {name}.service. Check the file is "
+                f"{name}.container in ~/.config/containers/systemd/ and that "
+                f"daemon-reload ran. Validate with: {PROG} check {name}")
+        else:
+            st = unit_state(name)
+            port = backend_port(name)
+            if st.get("ActiveState") == "active" and port and not port_answers(port):
+                state_hints.append(
+                    f"The unit is running but nothing answers on 127.0.0.1:{port}. "
+                    f"Likely the app listens on a different port inside the "
+                    f"container (compare PublishPort and backend_port), or it "
+                    f"listens on 127.0.0.1 inside the container instead of 0.0.0.0.")
+    lines = text.splitlines()
+    for pat, hint in RULES:
+        rx = re.compile(pat, re.I)
+        hit = next((ln for ln in lines if rx.search(ln)), None)
+        if hit:
+            hints.append((hit, hint.format(name=name)))
+
+    for h in state_hints:
+        print(f"likely: {h}\n")
+    for line, hint in hints:
+        print(f"log:    {line.strip()[:160]}\nlikely: {hint}\n")
+    if not hints and not state_hints:
+        print("No known problem matched. Last log lines:")
+        print("\n".join(lines[-15:]))
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    p = argparse.ArgumentParser(prog=PROG, description="Package and debug caddy-ts apps.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("pack", help="draft apps/NAME/ from a run command or compose file")
+    s.add_argument("name")
+    src = s.add_mutually_exclusive_group(required=True)
+    src.add_argument("--run", help='a "podman run ..." or "docker run ..." command')
+    src.add_argument("--compose", help="a compose file")
+    s.add_argument("--https-port", type=int, help="give the app its own HTTPS port")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(fn=cmd_pack)
+
+    for cmd, fn, helptext in (("check", cmd_check, "lint the unit and app.toml"),
+                              ("deploy", cmd_deploy, "check, then run deploy.sh"),
+                              ("status", cmd_status, "unit state, port and recent logs"),
+                              ("logs", cmd_logs, "the unit's journal"),
+                              ("doctor", cmd_doctor, "plain-language hints for failures")):
+        s = sub.add_parser(cmd, help=helptext)
+        s.add_argument("name")
+        s.set_defaults(fn=fn)
+        if cmd == "deploy":
+            s.add_argument("--force", action="store_true")
+        if cmd == "logs":
+            s.add_argument("-f", "--follow", action="store_true")
+            s.add_argument("-n", type=int, default=50)
+        if cmd == "doctor":
+            s.add_argument("--log", help="read a saved log file instead of the journal")
+
+    a = p.parse_args()
+    if not (APPS / a.name).is_dir() and a.cmd != "pack" and a.cmd != "doctor":
+        die(f"no apps/{a.name}/ directory")
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
