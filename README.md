@@ -166,6 +166,27 @@ nav doctor myapp    # plain-language hints for a failing app
 
 `pack` drafts `apps/myapp/` from a `podman run` command or compose file. `doctor` matches the journal against known failures and says what to check; with nothing matched it shows the last log lines. Add a row to `RULES` in the script for each new platform failure you meet.
 
+### Doctor
+
+`nav doctor <name>` reads the unit's last 200 journal lines and checks them against the `RULES` table in `tools/nav.py`. Each rule is a regex for text the platform prints, paired with a plain-language hint. For every rule that matches, it prints the log line and what to check:
+
+```
+log:    statfs /home/me/srv/myapp/data: no such file or directory
+likely: A bind-mount folder does not exist on the host and Podman will not create it. Add it to extra_dirs in app.toml (or mkdir it), then redeploy.
+```
+
+It also checks state: whether Quadlet generated the unit at all, and whether the unit is active while nothing answers on its port. With no match it shows the last 15 log lines. `--log FILE` reads a saved log instead, which is how you test a new rule.
+
+**Adding a rule.** When a deploy fails in a way `doctor` doesn't recognize, an agent or a person adds one:
+
+1. Copy the exact error line from the journal into a file.
+2. Add a row to `RULES`: `(r"regex", "likely cause and what to check")`. Match platform wording (Podman, systemd, Quadlet), not one app's name, so the rule helps the next app too.
+3. Use `{name}` in the hint where the app name belongs. Write any literal brace as `{{` or `}}`.
+4. Run `nav doctor <name> --log saved.txt` and confirm the row matches. Rules are case-insensitive.
+5. Commit the row with the fix.
+
+Rules are hints, not fixes: they say what to check, never change anything. New lints for `nav check` go in `check_app` the same way.
+
 ## Layout
 
 ```

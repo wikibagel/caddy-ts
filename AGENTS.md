@@ -29,6 +29,18 @@ Given an app (a Dockerfile, an image name, or its docs), produce two files in `a
 - No `After=network-online.target`; it does nothing in a user unit.
 - If the app cannot live under a sub-path, set `https_port` so it gets its own HTTPS port. If it validates `Host`, set `host_header = "upstream"`. If it builds redirects, set its trusted proxy to the user-mode networking address, not `127.0.0.1`.
 
+## Teaching `nav doctor` a new failure
+
+When a deploy fails and `nav doctor <name>` says "No known problem matched", fix the app, then add the failure to `doctor` so the next agent gets a hint:
+
+1. Save the error line from `journalctl --user -u <name>.service` to a file.
+2. Add a row to `RULES` in `tools/nav.py`: `(r"regex", "likely cause and what to check")`.
+3. Match platform wording (Podman, systemd, Quadlet), not the app's name. Use `{name}` for the app name; escape literal braces as `{{` `}}`.
+4. Prove it: `nav doctor <name> --log <file>` must print your hint.
+5. Keep the hint to what to check or change, one or two sentences. Do not add rules that run commands or edit files.
+
+A new lint for `<name>.container` or `app.toml` goes in `check_app` in the same file, as an error, warning or info line, and must come from the checklist above.
+
 ## Rules
 
 - Do not edit the Caddyfile. It is generated from `services.toml`.
