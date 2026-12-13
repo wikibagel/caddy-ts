@@ -152,7 +152,7 @@ The dot comes from a check your browser runs against each app: green means somet
 
 ## Navigator
 
-`nav`, the navigator (`tools/nav.py`), wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
+`nav`, navigator (`tools/nav.py`), wraps the packaging and debugging steps. It needs only Python; `pack` also needs [podlet](https://github.com/containers/podlet).
 
 ```bash
 python3 tools/nav.py pack myapp --run "podman run -p 8080:8080 docker.io/me/myapp" --https-port 8445
@@ -174,7 +174,7 @@ caddy-ts/services.toml      example registry
 apps/deploy.sh              generic app deployment driver
 apps/read-app-toml.py       parses app.toml for deploy.sh
 apps/zimi/                  worked example app
-tools/nav.py                the navigator: pack, check, deploy, status, logs, doctor
+tools/nav.py                navigator: pack, check, deploy, status, logs, doctor
 
 ~/.config/caddy-ts/services.toml   the live registry
 ~/.config/containers/systemd/      installed Quadlet units
