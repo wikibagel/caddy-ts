@@ -97,9 +97,13 @@ bash apps/deploy.sh            # with no arguments, lists available apps
 >
 > So the unit file is the real definition of the container, and `deploy.sh` is the driver that gets the image, installs the unit and starts the service. That's also why containers survive reboots and get restarted by systemd, with no Docker daemon involved.
 
-`apps/zimi/` is included as a worked example: a published image, routed to its
-own HTTPS port, running under `UserNS=keep-id` so bind-mounted data stays owned
-by you. Copy the pair and edit.
+`apps/zimi/` is included as a worked example, and it can be deployed as is:
+
+```bash
+bash apps/deploy.sh zimi
+```
+
+[Zimi](https://github.com/epheterson/Zimi) is a server that makes Kiwix ZIM files (offline copies of Wikipedia and other sites) searchable and browsable in a web UI. It uses a published image, is routed to its own HTTPS port, and runs under `UserNS=keep-id` so bind-mounted data stays owned by you. Copy the pair and edit.
 
 Note its `extra_dirs`. Podman will not create a missing bind-mount source — it
 fails with `statfs ...: no such file or directory` — and `deploy.sh` only makes
