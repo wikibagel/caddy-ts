@@ -1,8 +1,16 @@
 # caddy-ts
 
-**Simplified homelab hosting: describe each app in a TOML file, and one deploy script sets up its container and Caddy route.**
+**Self-host apps on your tailnet from a TOML file: one deploy script turns it into a rootless container, a systemd service and an HTTPS route. Nothing is public, there is no daemon, and an agent can do the packaging.**
 
-Think Docker Compose, Traefik and a Tailscale sidecar, collapsed into TOML files, one deploy script and a rootless, daemonless runtime. Caddy gets its certificates through Tailscale and sits in front of rootless Podman containers. Services are reachable only from your tailnet; nothing is publicly exposed.
+caddy-ts is the glue between four things you may already trust: Tailscale, Caddy, rootless Podman and systemd. It adds almost no software of its own: a declaration per app (`app.toml` and a Quadlet unit), one deploy script, and a generator that writes the Caddyfile and a roster page. Think Docker Compose, Traefik and a Tailscale sidecar collapsed into plain files.
+
+What sets it apart:
+
+- **Tailnet-only by construction.** Caddy gets real certificates from Tailscale, and every container publishes to `127.0.0.1`. There is no public listener to misconfigure.
+- **No daemon, one root process.** Rootless Podman runs each app as a systemd user service. Only Caddy is root, so it can ask `tailscaled` for certificates, and no socket is handed to anything.
+- **Declarative and repeatable.** The app and its route are plain files you can read and version. Deploying pulls or builds the image, installs the unit, waits until the port answers, then reloads Caddy once.
+- **Packaged by an agent, then learned by you.** `AGENTS.md` lets Claude Code, Codex or any agent write the unit and deploy. `nav` lints the files and `nav doctor` turns platform errors into plain hints. Teaching mode narrates the work, so after a few apps you can do it without the agent.
+- **Few pieces, built-ins first.** systemd supervises, Quadlet defines containers, Caddy proxies. The only code is shell and one Python generator, with no extra daemon, database or dashboard.
 
 `architecture.md` describes how it works and the conventions it assumes. Read it before changing anything structural.
 
