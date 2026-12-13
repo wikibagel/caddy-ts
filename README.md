@@ -16,7 +16,7 @@ Think Docker Compose, Traefik and a Tailscale sidecar, collapsed into TOML files
 | Caddy with Tailscale certificates | A Tailscale sidecar per service, or TSDProxy |
 | Rootless Podman and systemd user units | The Docker daemon, run as root, with restart policies |
 
-## Where it is stronger
+## Where caddy-ts is stronger
 
 - **No daemon socket:** label-based proxies read the Docker socket, which gives the proxy root-equivalent reach. Here nothing touches a socket, and only Caddy is root.
 - **One hostname:** one machine name and one proxy, instead of a sidecar or tailnet node per service.
