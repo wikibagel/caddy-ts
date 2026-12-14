@@ -274,6 +274,50 @@ tools/nav.py                navigator: pack, check, deploy, status, logs, doctor
 ~/srv/<app>/                       per-app state
 ```
 
+## Data persistence
+
+A container here is disposable. The unit file is its definition, and everything
+worth keeping lives in host directories bind-mounted into it under
+`~/srv/<app>/`. Removing a container, redeploying it, changing its unit, or
+rebuilding the whole host leaves that directory untouched, so an app normally
+comes back with its library, database and settings intact and nothing to
+migrate.
+
+Generated secrets persist the same way: `deploy.sh` writes them to
+`~/srv/<app>/config/secrets.env` and skips any variable already present rather
+than issuing a new one, so a redeploy does not invalidate data encrypted under
+the old value.
+
+This is worth testing rather than assuming. Some apps do not survive it:
+
+- **Named volumes are not covered.** Only bind mounts under `%h/srv` are host
+  directories. A `Volume=` naming a Podman volume is destroyed with the
+  container, so keep state on bind mounts.
+- **Persisted config can carry stale values.** An app that records its own
+  external hostname, base URL or allowed-host list keeps whatever was true when
+  it was written. After a move to a different tailnet, or a host rename, that
+  file still names the old address and the app may refuse every request until
+  it is edited. Here persistence is the problem, not the protection.
+- **Absolute paths recorded in a database.** An app that stores full paths to
+  its media or data will break if the `~/srv` layout changes underneath it, even
+  though the files themselves survived. Settle the directory layout before
+  letting an app index it.
+- **An unpinned image can migrate your data one way.** Redeploying pulls a newer
+  `:latest`, and a schema migration that runs on first start is rarely
+  reversible. Pin a version tag for anything whose data you would miss, and take
+  a copy before a deliberate upgrade.
+- **Ownership has to stay consistent.** Switching a unit between
+  `UserNS=keep-id` and running as container-root changes which uid owns the
+  files already on disk. Pick one per app and stay with it, or `chown` the tree
+  to match.
+- **Some apps keep state outside any mount.** Anything written inside the
+  container filesystem, or keyed to an install identifier generated on first
+  run, is lost when the container is replaced. Verify with a throwaway redeploy
+  before you rely on it.
+
+The rule that holds: data persists, but configuration recorded *inside* that
+data is not corrected by persisting it.
+
 ## Day to day
 
 ```bash
