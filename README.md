@@ -104,7 +104,7 @@ An `https_port` gives them one. The main address's root belongs to the index pag
 app to come up, registers its route, and reloads Caddy — once per run, however
 many apps you pass it.
 
-`nav` (navigator) packages and debugs apps from one command: `nav pack` drafts the files, `nav check` lints them, `nav deploy` ships them and `nav doctor` explains a failure. [Want to know more?](#navigator) If you delegate packaging to an agent ([`AGENTS.md`](AGENTS.md) has its instructions), its teaching mode lets you learn `nav` as it works, until you can do it on your own.
+`nav` ([navigator](#navigator)) packages and debugs apps from one command: `nav pack` drafts the files, `nav check` lints them, `nav deploy` ships them and `nav doctor` explains a failure. If you delegate packaging to an agent ([`AGENTS.md`](AGENTS.md) has its instructions), its teaching mode lets you learn `nav` as it works, until you can do it on your own.
 
 [By hand](#writing-the-files-by-hand), create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
 
