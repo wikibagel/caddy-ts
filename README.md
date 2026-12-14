@@ -71,6 +71,11 @@ Zimi is now at `https://<machine>.<tailnet>.ts.net:8444/`, and
 `https://<machine>.<tailnet>.ts.net/` serves a generated index of everything
 registered. The script prints the exact address when it finishes.
 
+On first run, zimi asks for a one-time setup key to claim the admin account.
+Find it with `journalctl --user -u zimi.service | grep "SETUP KEY"`, or in the
+setup-key file under `~/srv/zimi/config/`. The key stops working once setup is
+done.
+
 To package your own app, see [Packaging an app](#packaging-an-app).
 
 ### Routing something you already run

@@ -10,6 +10,9 @@ backend_port = 8899
 https_port = 8444
 strip_prefix = true
 config_files = []
+# First boot also prints a one-time admin setup key to the journal:
+#   journalctl --user -u zimi.service | grep "SETUP KEY"
+# It is saved under ~/srv/zimi/config/ too, and expires once setup is done.
 # First boot builds title indexes and a did-you-mean vocabulary.
 start_timeout = 180
 # Host directories this app bind-mounts that deploy.sh does not create

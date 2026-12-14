@@ -1,7 +1,6 @@
 [Unit]
 Description=Zimi (ZIM library server, reader and maker)
 Documentation=https://github.com/epheterson/zimi
-After=network-online.target
 
 [Container]
 Image=docker.io/epheterson/zimi:latest
