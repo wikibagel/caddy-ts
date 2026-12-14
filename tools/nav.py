@@ -391,6 +391,21 @@ RULES = [
     (r"invalid host header|disallowedhost|bad request.*host|csrf",
      "The app is rejecting the Host header or origin. Check its base URL, "
      "allowed hosts or trusted proxy setting, and host_header in app.toml."),
+    (r"provide a valid cache path|no such file or directory.*(framework/views|framework/cache)",
+     "A bind mount is masking a directory the image ships populated; Podman "
+     "bind mounts do not copy image content the way named volumes do. Seed the "
+     "host folder from the image, then restart: podman run --rm --entrypoint sh "
+     "<image> -c 'cd <workdir> && tar cf - <dir>' | tar xf - -C ~/srv/{name}/"),
+    (r"disallowed function|error: 3763",
+     "MySQL is refusing a generated column the app's migration needs (md5() and "
+     "similar are not permitted there). MariaDB allows it. Change the database "
+     "image, then wipe the data directory before restarting, because the old "
+     "server's system tables are not readable by the new one."),
+    (r"unknown database|access denied for user|connection refused.*3306",
+     "The app cannot reach or log in to its database. Check the db container is "
+     "active, that the host name matches its ContainerName on the shared "
+     "network, and that the password is identical under every name the images "
+     "expect (DB_PASSWORD and MYSQL_PASSWORD, for instance)."),
 ]
 
 
