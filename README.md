@@ -104,9 +104,9 @@ An `https_port` gives them one. The main address's root belongs to the index pag
 app to come up, registers its route, and reloads Caddy — once per run, however
 many apps you pass it.
 
-I currently delegate the writing to Claude Code: it reads the app's Dockerfile or docs, writes the `app.toml` and the `.container` file, then `deploy.sh` handles the route. Any agent can take that role; [`AGENTS.md`](AGENTS.md) has the instructions. Either way, [`nav`](#navigator) covers the packaging steps: `nav pack` drafts the files from a `podman run` command or compose file, `nav check` lints them before you deploy, and `nav doctor` explains a failure.
+`nav` (navigator) packages and debugs apps from one command: `nav pack` drafts the files, `nav check` lints them, `nav deploy` ships them and `nav doctor` explains a failure. [Want to know more?](#navigator) If you delegate packaging to an agent ([`AGENTS.md`](AGENTS.md) has its instructions), its teaching mode lets you learn `nav` as it works, until you can do it on your own.
 
-By hand, create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
+[By hand](#writing-the-files-by-hand), create `apps/<name>/app.toml` and `apps/<name>/<name>.container`, then:
 
 ```bash
 nav check <name>               # lint the files first
@@ -137,6 +137,41 @@ Note its `extra_dirs`. Podman will not create a missing bind-mount source — it
 fails with `statfs ...: no such file or directory` — and `deploy.sh` only makes
 `config/` and `data/` by itself. Any other host directory a unit mounts has to
 be declared, or the app works on your machine and fails on a clean one.
+
+### Writing the files by hand
+
+Each app is two files in `apps/<name>/`. Copy `apps/zimi/` and edit it.
+
+**`app.toml`** says what the app is and how it is routed:
+
+```toml
+app_name = "myapp"                          # unit, container and ~/srv/<name> name
+image_source = "registry"                   # or "source" to download and build
+image = "docker.io/me/myapp:1.2.3"
+route_name = "myapp"
+backend_port = 8080                         # the port the app listens on
+https_port = 8445                           # its own HTTPS port; omit for a sub-path
+extra_dirs = ["myapp/media"]                # host folders the unit mounts, besides config/ and data/
+start_timeout = 120
+```
+
+All keys are listed in [`architecture.md`](architecture.md); a key that isn't known is an error.
+
+**`<name>.container`** is the Quadlet unit, the container's real definition. It has `[Unit]`, `[Container]`, `[Service]` and `[Install]` sections; `apps/zimi/zimi.container` shows each, and the checklist below covers what to get right.
+
+Where the information usually comes from:
+
+| You need | Look in |
+|---|---|
+| Image name and a version tag | The project's README or its registry page (Docker Hub, ghcr.io). Pin a tag. |
+| Listening port | The Dockerfile's `EXPOSE`, the README, or `ports:` in a compose file |
+| Volumes | The Dockerfile's `VOLUME`, `volumes:` in a compose file, or the README's notes on data |
+| Environment variables | `environment:` in a compose file, `.env.example`, or the README. Names like `PASSWORD`, `KEY` and `TOKEN` are secrets. |
+| Which user it runs as | The Dockerfile's `USER`. A non-root user usually means `UserNS=keep-id`. |
+| Sub-path support | The app's docs or `--help`. If it has none, give it an `https_port`. |
+| No image at all | The source repo's Dockerfile, with `image_source = "source"` |
+
+Run `nav check <name>` when both files exist, and it tells you what's wrong before anything starts. Teaching mode covers all of this too: ask an agent to walk you through it, and it says where it found each value and why it went where it did, as part of the [navigator](#navigator) workflow.
 
 ### Unit file checklist
 
