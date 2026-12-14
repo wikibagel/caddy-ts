@@ -1,6 +1,19 @@
 # AGENTS.md
 
-Instructions for any coding agent that packages an app for caddy-ts. Read `architecture.md` first; this file is the working checklist.
+Instructions for any coding agent that works on caddy-ts. There are two jobs: set up the host once, then package apps. Read `architecture.md` first; this file is the working checklist.
+
+## Setting up caddy-ts (once per machine)
+
+Do this when `command -v caddy` finds nothing or `~/.config/caddy-ts/services.toml` does not exist. Follow "Getting started" in `README.md`. In order:
+
+1. **Check the prerequisites.** Debian or Ubuntu with systemd and sudo, and Tailscale installed and connected (`tailscale status` works). Run as the person's normal user, never root.
+2. **Ask the person for the one step you cannot do.** HTTPS must be enabled for their tailnet: Tailscale admin console, DNS page, "Enable HTTPS". `install.sh` stops with a message if it is not, so ask first rather than after.
+3. **Run `bash caddy-ts/install.sh`.** It installs Podman and Go, builds Caddy with the Tailscale plugin, starts it, links `nav` into `~/.local/bin`, and adds a firewall rule for `tailscale0` only. It asks for sudo. Let the person enter the password; do not work around it. It is safe to re-run.
+4. **Create the route registry.** `mkdir -p ~/.config/caddy-ts && cp caddy-ts/services.toml ~/.config/caddy-ts/`.
+5. **Verify.** `systemctl status caddy` shows active, `tailscale status` shows connected, and `nav` runs. If something is off, read `journalctl -u caddy -n 40` before changing anything.
+6. **Offer the zimi example as a first test:** `bash apps/deploy.sh zimi`. The script prints the address when it finishes. Give the person that address and say what the index page at the machine's main address shows.
+
+In teaching mode, explain each step as you take it: what `install.sh` builds and why Caddy runs as root, what `services.toml` is for, and what the first deploy proves.
 
 ## Your job
 
