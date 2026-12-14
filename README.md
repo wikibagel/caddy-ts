@@ -46,6 +46,15 @@ Prerequisites: a Debian/Ubuntu-based distro with systemd and sudo, Tailscale
 installed and connected (`tailscale status` works), and HTTPS enabled for your
 tailnet — Tailscale admin console, DNS page, "Enable HTTPS".
 
+Built and tested on **Linux Mint 22.3** (Ubuntu 24.04 "noble" base) with Podman
+4.9.3. Older releases are not recommended, and the reason is concrete rather
+than cautious: every app here is a Quadlet unit, and Quadlet arrived in **Podman
+4.4**. `install.sh` installs Podman from the distro's own repositories, so the
+distro decides which version you get. Ubuntu 22.04 and anything derived from it,
+Mint 21.x included, ship Podman 3.4.4 — no Quadlet generator at all, so no unit
+would ever be read and no app would start. Confirm with `podman --version`
+before you begin; 4.4 or newer is the floor.
+
 **1. Install the host side.** Run as your normal user, not root. It verifies
 Tailscale, installs Podman and Go, builds Caddy with the Tailscale plugin, and
 starts it. Idempotent, so it is safe to re-run.
