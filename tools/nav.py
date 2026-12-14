@@ -82,6 +82,14 @@ def host_port(spec):
         return None
 
 
+def namespace_owner(owner):
+    """The .container file that defines container OWNER, or None."""
+    for p in sorted(APPS.glob("*/*.container")):
+        if p.stem == owner or owner in values(parse_unit(p.read_text()), "ContainerName"):
+            return p
+    return None
+
+
 def srv_dirs(items, name):
     """Bind-mount sources under %h/srv/ that deploy.sh does not create itself."""
     made = (f"{name}/config", f"{name}/data")
@@ -126,7 +134,30 @@ def check_app(name):
             f.append(("info", f"image {img} is not pinned to a version tag"))
 
     ports = values(items, "PublishPort")
-    if not ports:
+    network = (values(items, "Network") or [""])[0]
+    if network.startswith("container:"):
+        # The namespace's owner publishes the ports; this unit cannot.
+        owner = network.split(":", 1)[1]
+        if ports:
+            f.append(("error", f"PublishPort= with Network={network}: Podman rejects "
+                               f"it; publish the port on {owner}'s unit instead"))
+        src = namespace_owner(owner)
+        if src is None:
+            f.append(("error", f"Network={network}, but no apps/*/{owner}.container "
+                               f"or ContainerName={owner} defines it"))
+        else:
+            ports = values(parse_unit(src.read_text()), "PublishPort")
+            if not ports:
+                f.append(("error", f"{src.relative_to(APPS)} publishes no port: "
+                                   f"the route has nothing to reach"))
+    elif network == "host":
+        # No PublishPort to confine it: the app's own bind address must.
+        if ports:
+            f.append(("warn", "PublishPort= is ignored with Network=host"))
+        ports = []
+        f.append(("warn", "Network=host: make sure the app binds 127.0.0.1 itself, "
+                          "since nothing else keeps it off the tailnet"))
+    elif not ports:
         f.append(("error", "no PublishPort=: the route has nothing to reach"))
     for p in ports:
         if not p.startswith("127.0.0.1:"):

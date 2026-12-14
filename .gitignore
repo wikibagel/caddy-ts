@@ -1,0 +1,5 @@
+__pycache__/
+
+# Apps are local to each machine; only the worked example is tracked.
+apps/*/
+!apps/zimi/
