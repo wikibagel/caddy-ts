@@ -59,16 +59,43 @@ nc <your-host>.<your-tailnet>.ts.net 8875
 It should print exactly what you put in `NAPSTER_ADVERTISE`. If it prints
 `127.0.0.1:8888`, the file is missing or empty and the client will dial itself.
 
-## What it does and does not do
+## What it shares
 
-It is the **substrate**: framing, the message number space, the checksum
-convention, the session registry, the dispatch core, the peer wire and the
-metaserver. A real client logs in, chats, browses and can transfer real bytes.
+Two populations at once, which a client cannot tell apart because both ride the
+same 201/203/204 and the same peer wire.
 
-It is **empty**. There are no shared files, no fabricated users and no search
-results, because those live in the provider surface that is deliberately not
-part of the primitive. Logging in and finding nothing is the expected result
-today, not a fault.
+**Real peers.** Anyone logged in from the tailnet. The server already records
+their announced library on their session, so their files are searchable live and
+transfer client-to-client; the server only brokers the rendezvous and no bytes
+pass through it.
+
+**One fabricated collection.** Downtify's download tree, mounted read-only at
+`/library` and attributed to invented users who have no socket. Those transfers
+are served by the primitive's own peer server, on 6700.
+
+The fabrication follows the sandbox's rules: owners are assigned once at index
+time and cluster by directory, so the same track is always offered by the same
+person and browsing them shows a coherent library. Paths are restaged onto
+period Windows roots (`C:\My Documents\My Music` and six others), so the real
+layout never crosses the wire, and `NAPSTER_SEED` makes the whole population
+reproducible across restarts.
+
+Indexing reads every byte once, for the checksums: about **20 seconds for
+10 GB**, before the port opens. A client that can connect can already search.
+
+Set `NAPSTER_LIBRARY=` empty to serve real peers only.
+
+## Anyone on the tailnet can log in as anyone
+
+The primitive's default backend auto-registers: it accepts **any nick with any
+password**, because period servers did and because a sandbox wants to be easy
+to get into. This app keeps that default, so there is no account list and no
+authentication — a client that reaches 8888 can log in as any name not already
+taken, and download anything shared.
+
+That is a deliberate choice for a tailnet of people you know, and the wrong one
+anywhere else. Changing it means overriding `authenticate()` in `backend.py`;
+it is not a setting.
 
 ## The primitive is vendored, not forked
 

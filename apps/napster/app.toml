@@ -19,4 +19,4 @@ backend_port = 8888
 direct_ports = [8888, 8875, 6700]
 config_files = []
 secrets_env = []
-start_timeout = 60
+start_timeout = 300
