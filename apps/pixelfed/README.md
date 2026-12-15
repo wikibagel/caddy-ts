@@ -78,7 +78,7 @@ MAIL_DRIVER=log
 # Kilobytes. Must stay under PHP_UPLOAD_MAX_FILE_SIZE in the unit (500M).
 MAX_PHOTO_SIZE=15000
 MAX_ALBUM_LENGTH=4
-IMAGE_DRIVER=vips
+IMAGE_DRIVER=imagick
 PF_OPTIMIZE_IMAGES=true
 
 CACHE_STORE=redis
@@ -187,6 +187,12 @@ the common misconfigurations look like from the outside.
 
 ## Operating it
 
+- **`IMAGE_DRIVER` must be `imagick` or `gd`, not `vips`.** Upstream's
+  `.env.example` lists `vips` first, but the published image does not ship the
+  vips PHP extension — it has `gd` and `imagick` only. Setting `vips` gives no
+  error: the optimisation jobs run, mark themselves processed, and leave the
+  media unoptimised. Confirm with
+  `podman exec pixelfed-app php -r 'var_dump(extension_loaded("vips"));'`.
 - **Changing `APP_URL` means clearing the config cache.** The value is baked into
   `bootstrap/cache` on start: `podman exec pixelfed-app php artisan config:clear`,
   then restart. This bites after any change of tailnet or port.
