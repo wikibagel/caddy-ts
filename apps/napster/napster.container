@@ -31,15 +31,25 @@ PublishPort=0.0.0.0:8888:8888
 PublishPort=0.0.0.0:8875:8875
 PublishPort=0.0.0.0:6700:6700
 
-# The server keeps no state: no database, no uploads, nothing written. There
-# are deliberately no volumes, which is also why there is no UserNS= line —
-# nothing on the host is touched for ownership to matter.
+# The music library, read-only: the server serves these bytes but never writes
+# them, and Downtify owns the directory. Podman will not create a missing
+# bind-mount source, so this fails loudly if Downtify is not deployed.
+# No :Z — Downtify mounts the same directory, and this host uses AppArmor
+# rather than SELinux, so relabelling would be a no-op that could still clash.
+Volume=%h/srv/downtify/downloads:/library:ro
+
+# Apart from that mount the server keeps no state: no database, no uploads,
+# nothing written. Hence no other volumes, and no UserNS= line — it only ever
+# reads, so host ownership does not matter.
 Environment=PYTHONUNBUFFERED=1
+Environment=NAPSTER_LIBRARY=/library
 Environment=NAPSTER_LOG_LEVEL=info
 
 [Service]
 Restart=on-failure
-TimeoutStartSec=60
+# Indexing the library reads every byte once, for the checksums. Measured at
+# about 20s for 10 GB on warm cache; allow for a cold one.
+TimeoutStartSec=300
 
 [Install]
 WantedBy=default.target

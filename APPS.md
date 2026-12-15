@@ -20,7 +20,7 @@ own apps and the addresses they run at are never committed.
 | [zimi](apps/zimi/) | one container | own HTTPS port, 8444 |
 | [pixelfed](apps/pixelfed/) | five containers on a private network | own HTTPS port, 8445 |
 | [open-oscar-server](apps/open-oscar-server/) | one container, built from source | own HTTPS port 8446, plus two ports it serves itself |
-| [napster](apps/napster/) | one container, built from this repo | none: three ports it serves itself, no HTTP at all |
+| [napster](apps/napster/) | one container, built from this repo, reading another app's library | none: three ports it serves itself, no HTTP at all |
 
 ---
 
@@ -139,11 +139,19 @@ What it shows that the others do not:
 - **A vendored dependency with recorded provenance.** The primitive is one
   stdlib-only file written to be vendored, so `PROVENANCE.md` records which
   commit it came from and says not to edit the copy.
-- **No state at all.** No volumes, no database, nothing written, and therefore
-  no `UserNS=` line, because nothing on the host exists for ownership to matter.
+- **Reading another app's data.** Downtify's library is mounted read-only. That
+  directory belongs to Downtify, so napster must neither create it nor relabel
+  it — `nav check` knows this shape and says so as info rather than erroring on
+  the missing `extra_dirs` entry.
 
-The server it runs is **empty**: a real client logs in, chats and browses, but
-shares no files until a library provider exists to give it some. Its ports are
-confined by ufw's `tailscale0` rule and nothing else, so keep ufw active. See
+It serves two populations at once: **real peers** on the tailnet, whose files
+transfer client-to-client with the server only brokering, and **one fabricated
+collection** — Downtify's library, mounted read-only and attributed to invented
+users who have no socket. A client cannot tell them apart.
+
+It also **accepts any nick with any password**, which is the primitive's
+auto-register default and is only reasonable on a tailnet of people you know.
+Its ports are confined by ufw's `tailscale0` rule and nothing else, so keep ufw
+active. See
 [its README](apps/napster/README.md) for the one file to write by hand, which
 holds the address the metaserver tells clients to dial.

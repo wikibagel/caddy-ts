@@ -9,7 +9,9 @@ import logging
 import os
 import sys
 
-from napster_primitive import Backend, serve
+from napster_primitive import serve
+
+from backend import Collection, TailnetBackend
 
 
 def env_int(name, default):
@@ -38,8 +40,32 @@ def main():
     # is not a real client, which is exactly the fabricated-owner case.
     data_port = env_int("NAPSTER_DATA_PORT", 6700)
 
+    # The address a client is told to dial for a fabricated owner's files. It
+    # has to be reachable from the client, so it is the tailnet address and
+    # comes from instance.env. 127.0.0.1 would send the client to itself.
+    peer_host = os.environ.get("NAPSTER_PEER_IP", "127.0.0.1").strip() or "127.0.0.1"
+
+    library = os.environ.get("NAPSTER_LIBRARY", "").strip()
+    if library:
+        # Indexing reads every byte once, for the checksums. It is seconds, not
+        # minutes, and happens before the port opens: a client that can connect
+        # can already search.
+        collection = Collection(
+            library,
+            seed=env_int("NAPSTER_SEED", 1337),
+            owners=env_int("NAPSTER_OWNERS", 24),
+        )
+        collection.build()
+        backend = TailnetBackend(collection, peer_host=peer_host,
+                                 peer_port=data_port or 6700)
+    else:
+        logging.getLogger("napster").info(
+            "NAPSTER_LIBRARY unset: serving real peers only, no collection")
+        backend = TailnetBackend(peer_host=peer_host,
+                                 peer_port=data_port or 6700)
+
     serve(
-        Backend(),
+        backend,
         host=os.environ.get("NAPSTER_HOST", "0.0.0.0"),
         port=env_int("NAPSTER_PORT", 8888),
         metaserver_port=env_int("NAPSTER_METASERVER_PORT", 8875) or None,

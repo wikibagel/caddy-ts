@@ -5,7 +5,7 @@ FROM docker.io/library/python:3.13-alpine
 # Run as a non-root user. The server writes nothing: no volumes, no state.
 RUN adduser -D -u 1000 napster
 WORKDIR /app
-COPY napster_primitive.py serve.py /app/
+COPY napster_primitive.py serve.py backend.py mp3info.py /app/
 USER napster
 
 # 8888 protocol, 8875 metaserver (first contact), 6700 peer data.

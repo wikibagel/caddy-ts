@@ -90,6 +90,21 @@ def namespace_owner(owner):
     return None
 
 
+def other_app(src, name):
+    """The app that owns a %h/srv/<app>/... bind-mount source, if not this one.
+
+    One app mounting another's directory is deliberate -- napster reads
+    Downtify's library -- and changes what two of the volume lints should say:
+    the owning app creates and labels that directory, and this one must not.
+    """
+    if not src.startswith(SRV):
+        return None
+    owner = src[len(SRV):].rstrip("/").split("/")[0]
+    if owner and owner != name and (APPS / owner).is_dir():
+        return owner
+    return None
+
+
 def srv_dirs(items, name):
     """Bind-mount sources under %h/srv/ that deploy.sh does not create itself."""
     made = (f"{name}/config", f"{name}/data")
@@ -228,12 +243,27 @@ def check_app(name):
         if not (src.startswith("/") or src.startswith("%h") or src.startswith("~")):
             continue  # a named volume
         opts = parts[2].split(",") if len(parts) > 2 else []
+        owner = other_app(src, name)
         if "Z" not in opts and "z" not in opts:
-            f.append(("warn", f"Volume={v} has no :Z label"))
+            if owner and "ro" in opts:
+                f.append(("info", f"Volume={v} has no :Z label, which is right: "
+                                  f"{owner} owns that directory and labels it"))
+            else:
+                f.append(("warn", f"Volume={v} has no :Z label"))
         if not src.startswith(SRV):
             f.append(("warn", f"Volume source {src} is outside %h/srv/"))
     for rel in srv_dirs(items, name):
-        if rel not in extra:
+        owner = other_app(SRV + rel, name)
+        if owner:
+            if rel in extra:
+                f.append(("warn", f"extra_dirs creates {SRV}{rel}, which belongs to "
+                                  f"{owner}; an empty one would hide that {owner} "
+                                  f"is not deployed"))
+            else:
+                f.append(("info", f"bind-mount source {SRV}{rel} belongs to {owner} "
+                                  f"and is deliberately not created here; the unit "
+                                  f"fails if {owner} is not deployed"))
+        elif rel not in extra:
             f.append(("error", f"bind-mount source {SRV}{rel} is not in extra_dirs; "
                                f"Podman will not create it"))
 
