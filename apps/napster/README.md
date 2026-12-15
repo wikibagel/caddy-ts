@@ -1,8 +1,16 @@
 # napster
 
-A server for the original **Napster 2.0 BETA 9** client, built from the
+A server for the original **Napster 2.0 BETA 9** client (build `02b09`,
+`napster.exe` 1,548,288 bytes, 10 January 2001), built from the
 `napster-sandbox` protocol primitive vendored into this directory. Three binary
 TCP ports, no HTTP, no Caddy route, no state.
+
+The primitive's observed behaviours were captured against **BETA 9.4**, which
+is what the client reports as `"v2.0 BETA 9.4"` at login. Where the period
+specification and that capture disagree, the primitive follows the capture --
+the checksum form most of all, which is `<md5>-<bytes-hashed>` over the file
+after its ID3v2 tag rather than the spec's bare MD5 over a fixed prefix. Other
+point releases of BETA 9 are untested here.
 
 ## Before the first deploy
 
