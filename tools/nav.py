@@ -126,6 +126,27 @@ def check_app(name):
     else:
         f.append(("error", f"missing apps/{name}/app.toml"))
 
+    # image_source decides what deploy.sh does to produce the image, and each
+    # value needs a different key beside it. Catching this here keeps the
+    # failure in `nav check` rather than halfway through a build.
+    src = cfg.get("image_source", "source")
+    if src not in ("registry", "local", "source"):
+        f.append(("error", f'image_source = "{src}" is not one of '
+                           f"registry, local, source"))
+    elif src == "registry" and not cfg.get("image"):
+        f.append(("error", 'image_source = "registry" needs image = "..."'))
+    elif src == "local":
+        if not cfg.get("image_tag"):
+            f.append(("error", 'image_source = "local" needs image_tag = "..."'))
+        if not (d / "Dockerfile").is_file():
+            f.append(("error", f"image_source = \"local\" builds from "
+                               f"apps/{name}/, but it has no Dockerfile"))
+        if cfg.get("source_tarball"):
+            f.append(("warn", 'source_tarball is ignored with '
+                              'image_source = "local"'))
+    elif src == "source" and not cfg.get("source_tarball"):
+        f.append(("error", 'image_source = "source" needs source_tarball = "..."'))
+
     if not values(items, "Image"):
         f.append(("error", "no Image= in [Container]"))
     else:

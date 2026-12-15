@@ -119,7 +119,21 @@ deploy_one() {
                 info "Image present: ${img}"
             fi
         done
-    else
+    elif [[ "$IMAGE_SOURCE" == "local" ]]; then
+        # The app's own build context. For something this repo writes itself
+        # there is no upstream tarball to fetch and nothing to patch, so the
+        # Dockerfile lives beside app.toml and is built in place.
+        [[ -n "$IMAGE_TAG" ]] \
+            || die "${app}/app.toml: IMAGE_TAG is required with IMAGE_SOURCE=local"
+        [[ -f "${APP_DIR}/Dockerfile" ]] \
+            || die "${app}/Dockerfile not found; IMAGE_SOURCE=local builds from the app's own directory"
+        if [[ "$MODE" != "nobuild" ]]; then
+            info "Building ${IMAGE_TAG} from ${app}/..."
+            podman build -t "$IMAGE_TAG" -f "${APP_DIR}/Dockerfile" "$APP_DIR"
+        else
+            info "Skipping build (--no-build)"
+        fi
+    elif [[ "$IMAGE_SOURCE" == "source" ]]; then
         [[ -n "${SOURCE_TARBALL:-}" ]] || die "${app}/app.toml: SOURCE_TARBALL is required"
         [[ -n "$IMAGE_TAG" ]] || die "${app}/app.toml: IMAGE_TAG is required"
         local SRC_DIR="${SRV_DIR}/src" DL_DIR="${SRV_DIR}/dl"
@@ -148,6 +162,8 @@ deploy_one() {
         else
             info "Skipping fetch/build (--no-build)"
         fi
+    else
+        die "${app}/app.toml: IMAGE_SOURCE must be registry, local or source (got '${IMAGE_SOURCE}')"
     fi
 
     # ---------------- generated secrets ----------------

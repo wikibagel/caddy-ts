@@ -1,0 +1,45 @@
+# Napster protocol server — the napster-sandbox primitive, vendored and built
+# from this directory. See PROVENANCE.md for where the primitive came from.
+#
+# Three listeners, none of them HTTP and none of them proxied:
+#   8888  the protocol itself
+#   8875  the metaserver, which is what a client contacts first
+#   6700  the peer data port — never 6699, which the client wants for its own
+#         uploads and drops into firewall mode if it cannot bind
+[Unit]
+Description=Napster protocol server (napster-sandbox primitive)
+After=default.target
+# The metaserver's advertised address is deployment-specific and lives outside
+# this repo. Fail clearly here rather than starting with a wrong address.
+AssertPathExists=%h/srv/napster/config/instance.env
+
+[Container]
+Image=localhost/napster:0.1.0
+# Built here, so it exists in no registry. Without this a missing image is
+# reported as a failed registry lookup for a host called "localhost".
+Pull=never
+
+# What the metaserver tells a client to dial. It must be an address the client
+# can actually reach, so it is deployment-specific and lives outside this repo.
+# Create it before the first deploy; see README.md.
+EnvironmentFile=%h/srv/napster/config/instance.env
+
+# Published on every address because the client dials these by address and
+# Caddy cannot proxy any of them. ufw's "Anywhere on tailscale0" rule is what
+# keeps them on the tailnet; see direct_ports in app.toml.
+PublishPort=0.0.0.0:8888:8888
+PublishPort=0.0.0.0:8875:8875
+PublishPort=0.0.0.0:6700:6700
+
+# The server keeps no state: no database, no uploads, nothing written. There
+# are deliberately no volumes, which is also why there is no UserNS= line —
+# nothing on the host is touched for ownership to matter.
+Environment=PYTHONUNBUFFERED=1
+Environment=NAPSTER_LOG_LEVEL=info
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=60
+
+[Install]
+WantedBy=default.target
