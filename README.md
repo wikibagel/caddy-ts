@@ -4,6 +4,21 @@
 
 caddy-ts is the glue between four things you may already trust: Tailscale, Caddy, rootless Podman and systemd. It adds almost no software of its own: a declaration per app (`app.toml` and a Quadlet unit), one deploy script, and a generator that writes the Caddyfile and a roster page. Think Docker Compose, Traefik and a Tailscale sidecar collapsed into plain files.
 
+**[The apps](APPS.md)** — two worked examples ship with the repo, and both
+deploy as they are:
+
+- **[zimi](apps/zimi/)** — a searchable offline library of Kiwix ZIM files
+  (Wikipedia and the like), and the single-container example to copy when
+  packaging your own app.
+- **[pixelfed](apps/pixelfed/)** — federated photo sharing, and the
+  multi-container example: a web app, queue worker, scheduler, database and
+  cache on a private network, from one `app.toml`.
+
+Anything else you package stays on your own machine by design.
+
+The rest of this page is the technical detail: how the pieces fit, how to set up
+the host, and how to package an app of your own.
+
 What sets it apart:
 
 - **Tailnet-only by construction.** Caddy gets real certificates from Tailscale, and every container publishes to `127.0.0.1`. There is no public listener to misconfigure.
@@ -287,7 +302,8 @@ caddy-ts/regen.sh           sudo wrapper: regenerate and reload
 caddy-ts/services.toml      example registry
 apps/deploy.sh              generic app deployment driver
 apps/read-app-toml.py       parses app.toml for deploy.sh
-apps/zimi/                  worked example app
+apps/zimi/                  worked example app (single container)
+apps/pixelfed/              worked example app (five containers)
 tools/nav.py                navigator: pack, check, deploy, status, logs, doctor
 
 ~/.config/caddy-ts/services.toml   the live registry
