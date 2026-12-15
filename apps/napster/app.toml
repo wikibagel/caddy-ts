@@ -1,0 +1,22 @@
+# Napster — an original Napster 2.0 BETA 9 client's whole world, served by the
+# napster-sandbox primitive. A binary TCP protocol on three ports, so Caddy
+# proxies none of it and there is no HTTP surface at all.
+app_name = "napster"
+# Built from this directory: the primitive is vendored here with a three-line
+# Dockerfile, so there is no upstream tarball to fetch.
+image_source = "local"
+image_tag = "localhost/napster:0.1.0"
+# No Caddy route: nothing here speaks HTTP.
+route_name = ""
+# 8888 is the protocol port. It is listed in direct_ports too, which is what
+# makes deploy.sh wait for a listener on any address rather than on loopback.
+backend_port = 8888
+# None of these can be proxied: they are binary, client-to-client in part, and
+# the client dials them by address. ufw's tailscale0 rule is what confines them.
+#   8888  the protocol
+#   8875  the metaserver, which is first contact
+#   6700  the peer data port, for files whose owner is not a real client
+direct_ports = [8888, 8875, 6700]
+config_files = []
+secrets_env = []
+start_timeout = 60

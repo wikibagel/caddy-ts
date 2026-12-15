@@ -20,6 +20,7 @@ own apps and the addresses they run at are never committed.
 | [zimi](apps/zimi/) | one container | own HTTPS port, 8444 |
 | [pixelfed](apps/pixelfed/) | five containers on a private network | own HTTPS port, 8445 |
 | [open-oscar-server](apps/open-oscar-server/) | one container, built from source | own HTTPS port 8446, plus two ports it serves itself |
+| [napster](apps/napster/) | one container, built from this repo | none: three ports it serves itself, no HTTP at all |
 
 ---
 
@@ -130,3 +131,32 @@ Its ports are confined by ufw's `tailscale0` rule and nothing else, so keep ufw
 active. See [its README](apps/open-oscar-server/README.md) for setup, which
 needs one file written by hand: the address the server tells clients to dial
 contains your tailnet name and so is never committed.
+
+---
+
+## napster
+
+A server for the original Napster 2.0 BETA 9 client, built from a protocol
+substrate vendored into this repo. The worked example for an app with **no HTTP
+surface whatsoever**: every one of its three ports is binary TCP, so there is no
+Caddy route at all and `route_name` is empty.
+
+What it shows that the others do not:
+
+- **`image_source = "local"`**, which builds the Dockerfile sitting beside
+  `app.toml` rather than pulling an image or fetching a tarball. For an app
+  written here there is no upstream to download, and this is the mode for it.
+- **An app Caddy does not touch.** open-oscar-server mixes proxied HTTP with
+  direct ports; this one is direct ports only. `deploy.sh` registers no route
+  and skips the Caddy reload entirely.
+- **A vendored dependency with recorded provenance.** The primitive is one
+  stdlib-only file written to be vendored, so `PROVENANCE.md` records which
+  commit it came from and says not to edit the copy.
+- **No state at all.** No volumes, no database, nothing written, and therefore
+  no `UserNS=` line, because nothing on the host exists for ownership to matter.
+
+The server it runs is **empty**: a real client logs in, chats and browses, but
+shares no files until a library provider exists to give it some. Its ports are
+confined by ufw's `tailscale0` rule and nothing else, so keep ufw active. See
+[its README](apps/napster/README.md) for the one file to write by hand, which
+holds the address the metaserver tells clients to dial.

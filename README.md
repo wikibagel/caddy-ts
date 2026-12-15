@@ -161,7 +161,7 @@ bash apps/deploy.sh            # with no arguments, lists available apps
 >
 > It doesn't run `podman run`. It prepares everything, and systemd creates the container:
 >
-> 1. **Get the image.** It pulls a published image (`image_source = "registry"`) or downloads the source and builds it with `podman build`. A source build needs a Dockerfile in the source.
+> 1. **Get the image.** It pulls a published image (`image_source = "registry"`), downloads a source tarball and builds it (`"source"`, which needs a Dockerfile in the source), or builds the app's own Dockerfile from `apps/<name>/` (`"local"`, for an app written here rather than fetched).
 > 2. **Install the Quadlet unit.** It copies your `.container` file into `~/.config/containers/systemd/` and runs `systemctl --user daemon-reload`. Quadlet turns that file into a systemd service.
 > 3. **Start it.** `systemctl --user restart <name>.service` makes systemd create and run the container from that unit. Podman only does so because the unit tells it to.
 > 4. **Wait and route.** It waits until the unit is active and the port answers, then registers the route and reloads Caddy.
@@ -213,7 +213,7 @@ Each app is two files in `apps/<name>/`. Copy `apps/zimi/` and edit it.
 
 ```toml
 app_name = "myapp"                          # unit, container and ~/srv/<name> name
-image_source = "registry"                   # or "source" to download and build
+image_source = "registry"                   # or "source" (tarball), "local" (build apps/<name>/)
 image = "docker.io/me/myapp:1.2.3"
 route_name = "myapp"
 backend_port = 8080                         # the port the app listens on
@@ -237,6 +237,7 @@ Where the information usually comes from:
 | Which user it runs as | The Dockerfile's `USER`. A non-root user usually means `UserNS=keep-id`. |
 | Sub-path support | The app's docs or `--help`. If it has none, give it an `https_port`. |
 | No image at all | The source repo's Dockerfile, with `image_source = "source"` |
+| No upstream project at all | A Dockerfile beside `app.toml`, with `image_source = "local"` |
 
 Run `nav check <name>` when both files exist, and it tells you what's wrong before anything starts. Teaching mode covers all of this too: ask an agent to walk you through it, and it says where it found each value and why it went where it did, as part of the [navigator](#navigator) workflow.
 
