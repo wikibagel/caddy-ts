@@ -56,7 +56,81 @@ it from the machine itself:
 curl http://127.0.0.1:8082/user --json '{"screen_name":"me","password":"..."}'
 ```
 
-Then point a client at the advertised address, port 5190.
+A **numeric** screen name in the range 10000-2147483646 creates an ICQ account
+instead of an AIM one — `NewAccountCreator` branches on `IsUIN()`, and the
+account carries an `is_icq` flag. The UIN is the identity, so it cannot be
+renamed later.
+
+Password limits differ by account type, and both are enforced server-side:
+
+| Account | Password length |
+|---|---|
+| AIM | 4-16 characters |
+| ICQ | **6-8 characters** |
+
+The ICQ ceiling comes from what old ICQ clients could store, so an ICQ account
+cannot be given a strong password however much you want to.
+
+## Connecting a client
+
+Point a client at the host and port in `OSCAR_ADVERTISED_LISTENERS_PLAIN` — not
+at the Caddy route, which carries only the WebAPI. Upstream's
+[AIM](https://github.com/mk6i/open-oscar-server/blob/main/docs/CLIENT.md) and
+[ICQ](https://github.com/mk6i/open-oscar-server/blob/main/docs/CLIENT_ICQ.md)
+guides cover each version; what follows is only what cost time here.
+
+**AIM 5.x** takes it in the UI: sign-on screen → `Setup` → *Sign On/Off* →
+*Connection* → Host and Port. This works, and is the path to start with.
+
+**ICQ 2000b ignores the UI entirely.** It reads the server only from the
+registry, and silently uses ICQ's long-dead defaults otherwise, so the symptom
+is *no packets reach the server at all* rather than any error. Set:
+
+```
+HKEY_CURRENT_USER\Software\Mirabilis\ICQ\DefaultPrefs
+  Default Server Host  =  <your-host>.<your-tailnet>.ts.net
+```
+
+Under Wine that lives in `<prefix>/user.reg`, not `system.reg`, and key paths
+there use **doubled** backslashes. Two traps: the client must be closed while
+you edit, because Wine rewrites `user.reg` when it exits and will discard the
+change; and the key may not exist at all after install — only subkeys of it,
+like `DefaultPrefs\Ate`. Upstream also warns not to complete the registration
+wizard before setting this, as doing so triggers a bug where the client stops
+remembering the hostname and saved passwords.
+
+**ICQ 2001-2002** sit between the two. **ICQ 2003, 4 and 5** take the host in a
+plain `Setup` dialog and keep contact lists server-side, but upstream says they
+"do not run reliably under WINE — use native Windows."
+
+## Clients that connect but show nothing
+
+ICQ 2000b will authenticate, sign on, receive a relayed message and display
+nothing. That is the client, not the server:
+
+- Classic ICQ never opens a window for an incoming message. It flashes an icon
+  in the Windows system tray, and under Wine that tray is often not surfaced at
+  all, so the only notification there was is invisible.
+- A message from someone **not on the contact list** appears nowhere else — not
+  in the contact list window.
+- ICQ 2000b predates AOL unifying the two networks, so its add-user dialog
+  understands numeric UINs only and cannot add an AIM screen name. Cross-network
+  contacts need a 2003-era client. Two ICQ accounts can add each other normally.
+
+Before blaming a client, confirm the server's side. Set `LOG_LEVEL=debug` and
+send one message; a delivered message looks like this, where the final line's
+`ip` is the recipient client's own connection:
+
+```
+RelayToScreenNameActiveOnly: found session, relaying recipient=<uin>
+    food_group=ICBM sub_group=ICBMChannelMsgToClient instances=1 inactive=false
+client request -> server response: ICBMChannelMsgToHost -> ICBMHostAck
+client request: ICBM ICBMChannelMsgToClient ip=...
+```
+
+If those appear, the server accepted, relayed and acknowledged the message, and
+anything missing after that is the receiving client. Put `LOG_LEVEL` back to
+`info` afterwards; debug logs every SNAC.
 
 ## Why it is built this way
 
