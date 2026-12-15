@@ -1,0 +1,45 @@
+# Pixelfed — federated photo sharing (ActivityPub). Five containers on a
+# private podman network: the app, a Horizon queue worker, a scheduler, MariaDB
+# and Redis. The worker and scheduler run the same image as the app.
+#
+# Before the first deploy you must create the instance env file. See README.md
+# in this directory — the deploy fails fast with a clear message without it,
+# because APP_KEY and the database password cannot be invented by deploy.sh.
+app_name = "pixelfed"
+image_source = "registry"
+image = "ghcr.io/pixelfed/pixelfed:latest"
+# Pulled for the db and cache. The worker and scheduler reuse the app image.
+#
+# MariaDB, not the mysql:9 upstream's compose file names: MySQL 9.7 rejects
+# the md5() generated column in Laravel Pulse's first migration and the app
+# never starts. See pixelfed-db.container for the full reasoning.
+extra_images = ["docker.io/library/mariadb:11", "docker.io/library/redis:8-alpine"]
+route_name = "pixelfed"
+# FrankenPHP serves HTTP on 8080 inside the container (CADDY_HTTP_PORT=8080,
+# SSL_MODE=off by default, so TLS is left to Caddy).
+backend_port = 8080
+# Pixelfed cannot live under a sub-path: it is a Laravel app that builds every
+# URL from APP_URL, and ActivityPub actor and inbox endpoints must sit at the
+# domain root. So it gets its own HTTPS port.
+https_port = 8445
+strip_prefix = true
+# Deliberately NOT set to "upstream". Laravel generates links and session
+# cookies from the host it is reached on, so rewriting Host to 127.0.0.1:8080
+# would produce broken links and a login loop. APP_URL must match the address
+# the browser uses.
+#
+# secrets_env is intentionally empty. deploy.sh generates `openssl rand -hex 32`
+# per name, which cannot express either of this app's needs: APP_KEY must be
+# base64-encoded 32 bytes, and the database password has to appear under two
+# different names (DB_PASSWORD for Pixelfed, MYSQL_PASSWORD for the db image)
+# with the SAME value. Both live in the instance env file instead.
+secrets_env = []
+# Nothing is copied in: config_files is re-copied on every deploy, which would
+# clobber the instance env file every time. See README.md.
+config_files = []
+# deploy.sh creates config/ and data/ only. Podman will not create a missing
+# bind-mount source; it fails with "statfs ...: no such file or directory".
+extra_dirs = ["pixelfed/storage", "pixelfed/mysql", "pixelfed/redis"]
+# First boot pulls three images, initialises MySQL, then runs Laravel
+# migrations and builds the route, view and config caches before it answers.
+start_timeout = 420

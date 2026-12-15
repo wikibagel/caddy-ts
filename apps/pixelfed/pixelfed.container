@@ -1,0 +1,86 @@
+# Pixelfed web app (FrankenPHP). This is the unit deploy.sh restarts and waits
+# on, so it pulls the rest of the stack in with Requires=.
+[Unit]
+Description=Pixelfed (web and API)
+Documentation=https://docs.pixelfed.org
+
+# Requires + After: the database and cache must be up first. Laravel's
+# migrations run on this container's first start and fail outright against a
+# database that is not accepting connections yet.
+Requires=pixelfed-db.service pixelfed-redis.service
+After=pixelfed-db.service pixelfed-redis.service
+
+# The instance env file holds APP_KEY, the instance URL and the database
+# password. It is created once, by hand, and is not in the repo. Without it
+# Laravel boots with no APP_KEY and dies in a restart loop, so fail here
+# instead with something readable in `systemctl --user status`.
+# Starting this starts the workers too. Deliberately weak: if Horizon fails,
+# the site stays up (degraded, with queues backing up) rather than going dark.
+Wants=pixelfed-horizon.service pixelfed-scheduler.service
+
+AssertPathExists=%h/srv/pixelfed/config/instance.env
+
+[Container]
+Image=ghcr.io/pixelfed/pixelfed:latest
+ContainerName=pixelfed-app
+Network=pixelfed.network
+
+# The only published port in the stack. Loopback only — Caddy fronts it with
+# Tailscale TLS on https://<host>:8445/.
+PublishPort=127.0.0.1:8080:8080
+
+# This image runs as www-data (uid 33, gid 33) and never as root, so it cannot
+# chown its own storage directory. Mapping container 33 to your host uid is what
+# makes the bind mount writable and keeps the uploaded media owned by you.
+UserNS=keep-id:uid=33,gid=33
+
+EnvironmentFile=%h/srv/pixelfed/config/instance.env
+
+# Where the stack finds itself. These names resolve on the pixelfed network.
+Environment=DB_CONNECTION=mysql
+Environment=DB_HOST=pixelfed-db
+Environment=DB_PORT=3306
+Environment=DB_DATABASE=pixelfed
+Environment=DB_USERNAME=pixelfed
+Environment=REDIS_CLIENT=predis
+Environment=REDIS_HOST=pixelfed-redis
+Environment=REDIS_PORT=6379
+
+# Caddy terminates TLS and forwards from loopback. Laravel has to trust those
+# forwarded headers or it builds every link as http:// and the browser sends
+# plaintext to a TLS-only port.
+Environment=TRUST_PROXIES=*
+# TLS is Caddy's job; do not let FrankenPHP try to serve its own certificate.
+Environment=SSL_MODE=off
+
+# Laravel housekeeping, run by the image's entrypoint on start. Only this
+# container runs migrations — the worker and scheduler must not, or three
+# processes race to migrate the same database.
+Environment=AUTORUN_ENABLED=true
+Environment=AUTORUN_LARAVEL_MIGRATION=true
+Environment=AUTORUN_LARAVEL_MIGRATION_ISOLATION=true
+Environment=AUTORUN_LARAVEL_STORAGE_LINK=true
+Environment=AUTORUN_LARAVEL_CONFIG_CACHE=true
+Environment=AUTORUN_LARAVEL_ROUTE_CACHE=true
+Environment=AUTORUN_LARAVEL_VIEW_CACHE=true
+Environment=AUTORUN_LARAVEL_EVENT_CACHE=true
+
+# Upload ceiling. MAX_PHOTO_SIZE in the env file is in kilobytes and must not
+# exceed these two, or large uploads fail in PHP before Pixelfed sees them.
+Environment=PHP_POST_MAX_SIZE=500M
+Environment=PHP_UPLOAD_MAX_FILE_SIZE=500M
+Environment=PHP_OPCACHE_ENABLE=1
+
+# Uploaded media, avatars and the Laravel storage tree. This is the irreplaceable
+# half of the app; the database is the other. Back up both together.
+Volume=%h/srv/pixelfed/storage:/var/www/html/storage:Z
+
+[Service]
+Restart=on-failure
+RestartSec=15s
+# First start waits on MySQL initialising, then runs every migration and
+# rebuilds the caches before it answers on 8080.
+TimeoutStartSec=420
+
+[Install]
+WantedBy=default.target

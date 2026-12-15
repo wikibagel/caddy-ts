@@ -1,0 +1,8 @@
+# Private network for the Pixelfed stack. The app, worker, scheduler, database
+# and cache resolve each other by container name on this network; nothing here
+# is reachable from outside it except the one port the app publishes.
+[Unit]
+Description=Pixelfed private network
+
+[Network]
+NetworkName=pixelfed

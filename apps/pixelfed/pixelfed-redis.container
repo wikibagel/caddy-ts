@@ -1,0 +1,25 @@
+# Redis for Pixelfed: cache and the Horizon queue backend. Reachable as
+# "pixelfed-redis" on the pixelfed network. Publishes no port.
+[Unit]
+Description=Pixelfed cache and queue (Redis)
+Documentation=https://hub.docker.com/_/redis
+
+[Container]
+Image=docker.io/library/redis:8-alpine
+ContainerName=pixelfed-redis
+Network=pixelfed.network
+
+# appendonly yes: the queue lives in here. Losing it mid-flight loses
+# in-progress media processing and federation deliveries.
+Exec=redis-server --appendonly yes
+
+# As with the database, this image drops privileges itself, so no UserNS=.
+Volume=%h/srv/pixelfed/redis:/data:Z
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

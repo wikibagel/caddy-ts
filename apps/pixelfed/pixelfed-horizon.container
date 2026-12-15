@@ -1,0 +1,69 @@
+# Horizon processes the queues: media optimisation and thumbnails, timeline
+# fanout, and ActivityPub delivery. Without it uploads stay stuck "processing"
+# and nothing federates — the web app itself looks fine, which makes this a
+# confusing thing to have missing.
+#
+# Same image and same storage mount as the app, with the automations that
+# belong to the app turned off.
+[Unit]
+Description=Pixelfed queue worker (Horizon)
+Documentation=https://docs.pixelfed.org
+
+# BindsTo + After: this follows the web app. PartOf means a restart of the app
+# (a deploy, say) restarts this too, so the worker never runs against a schema
+# the app has just migrated past.
+After=pixelfed.service
+BindsTo=pixelfed.service
+PartOf=pixelfed.service
+
+AssertPathExists=%h/srv/pixelfed/config/instance.env
+
+[Container]
+Image=ghcr.io/pixelfed/pixelfed:latest
+ContainerName=pixelfed-horizon
+Network=pixelfed.network
+Exec=php artisan horizon
+
+# No PublishPort: this container serves nothing.
+
+UserNS=keep-id:uid=33,gid=33
+
+EnvironmentFile=%h/srv/pixelfed/config/instance.env
+
+Environment=DB_CONNECTION=mysql
+Environment=DB_HOST=pixelfed-db
+Environment=DB_PORT=3306
+Environment=DB_DATABASE=pixelfed
+Environment=DB_USERNAME=pixelfed
+Environment=REDIS_CLIENT=predis
+Environment=REDIS_HOST=pixelfed-redis
+Environment=REDIS_PORT=6379
+
+Environment=TRUST_PROXIES=*
+Environment=SSL_MODE=off
+
+# Migrations and cache rebuilds belong to the app container alone. Config cache
+# stays on so this process reads the same settings the app does.
+Environment=AUTORUN_ENABLED=false
+Environment=AUTORUN_LARAVEL_MIGRATION=false
+Environment=AUTORUN_LARAVEL_MIGRATION_ISOLATION=false
+Environment=AUTORUN_LARAVEL_STORAGE_LINK=true
+Environment=AUTORUN_LARAVEL_CONFIG_CACHE=true
+Environment=AUTORUN_LARAVEL_ROUTE_CACHE=false
+Environment=AUTORUN_LARAVEL_VIEW_CACHE=false
+Environment=AUTORUN_LARAVEL_EVENT_CACHE=false
+
+Environment=PHP_POST_MAX_SIZE=500M
+Environment=PHP_UPLOAD_MAX_FILE_SIZE=500M
+
+# Must be the SAME storage tree as the app: the worker writes the optimised
+# images and thumbnails the web app then serves.
+Volume=%h/srv/pixelfed/storage:/var/www/html/storage:Z
+
+[Service]
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

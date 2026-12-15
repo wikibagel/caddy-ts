@@ -152,6 +152,18 @@ fails with `statfs ...: no such file or directory` — and `deploy.sh` only make
 `config/` and `data/` by itself. Any other host directory a unit mounts has to
 be declared, or the app works on your machine and fails on a clean one.
 
+`apps/pixelfed/` is the second worked example, for an app that is **more than
+one container**: a web app, a queue worker, a scheduler, a database and a cache
+on a private podman network, all installed from one `app.toml`. Only the web
+container publishes a port; the rest are reachable by container name on the
+network and nothing else. It also shows the two things `deploy.sh` cannot do for
+you — a key that must be a specific format, and one password that has to appear
+under two names — handled in a `config/instance.env` created once by hand rather
+than through `config_files`, which is re-copied on every run. Read
+[`apps/pixelfed/README.md`](apps/pixelfed/README.md) before deploying it: the
+one-time setup is a prerequisite, and the unit asserts it so a missing file
+fails fast instead of crash-looping.
+
 ### Writing the files by hand
 
 Each app is two files in `apps/<name>/`. Copy `apps/zimi/` and edit it.

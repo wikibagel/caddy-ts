@@ -1,0 +1,54 @@
+# MariaDB for Pixelfed. Reachable as "pixelfed-db" on the pixelfed network;
+# it publishes no port, so nothing outside the stack can reach it.
+#
+# NOT the mysql:9 that upstream's docker-compose.yml names. That tag resolves
+# to 9.7, and MySQL 9.6 removed md5() from generated-column expressions, which
+# Laravel Pulse's first migration needs (key_hash is unhex(md5(`key`))).
+#
+# Observed on this host, in this order:
+#   mysql:9 (9.7.4)  -> every start died before serving, with
+#                       "SQLSTATE[HY000]: General error: 3763 Expression of
+#                        generated column 'key_hash' contains a disallowed
+#                        function: `md5`"
+#   mariadb:11       -> the same migration ran; `artisan migrate:status` shows
+#                       2023_06_07_000001_create_pulse_tables as Ran.
+#
+# pixelfed/support#227 reports the same 3763 failure and resolves it with MySQL
+# 8.4 instead, which still permits md5() there. 8.4 was not tested on this host;
+# MariaDB was, so that is what this unit uses. Either is a valid fix; do not
+# follow upstream back to 9.x.
+#
+# MariaDB keeps the MYSQL_* environment names for compatibility, so the
+# instance env file needs no change if you switch between them. The on-disk
+# datadir formats are NOT interchangeable: changing this image means wiping
+# %h/srv/pixelfed/mysql and re-running migrations.
+[Unit]
+Description=Pixelfed database (MariaDB 11)
+Documentation=https://github.com/pixelfed/support/issues/227
+
+[Container]
+Image=docker.io/library/mariadb:11
+ContainerName=pixelfed-db
+Network=pixelfed.network
+
+# No UserNS=. This image starts as root, chowns its data directory and then
+# drops to the mysql user itself, so container-root (which rootless podman maps
+# to your own uid) is what the bind mount needs. Forcing keep-id here stops the
+# entrypoint being able to prepare the directory.
+#
+# MYSQL_PASSWORD and MYSQL_ROOT_PASSWORD come from the instance env file, which
+# also sets Pixelfed's DB_PASSWORD to the same value.
+EnvironmentFile=%h/srv/pixelfed/config/instance.env
+Environment=MYSQL_DATABASE=pixelfed
+Environment=MYSQL_USER=pixelfed
+
+Volume=%h/srv/pixelfed/mysql:/var/lib/mysql:Z
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+# Initialising an empty data directory on first boot is the slow part.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target
