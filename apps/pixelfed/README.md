@@ -16,11 +16,12 @@ Only the app container runs migrations.
 
 ## Before the first deploy
 
-`deploy.sh` cannot generate this app's secrets, so one file has to exist first.
-The unit asserts it, and the deploy fails with a readable message if it is
-missing rather than crash-looping.
+Two things have to exist before the first deploy: a file `deploy.sh` cannot
+generate, and a directory it cannot populate. Both are one command each.
 
-Two reasons it cannot be automated by `secrets_env`:
+First, the instance env file. The unit asserts it, so a missing one fails
+immediately with a readable message instead of crash-looping. `secrets_env`
+cannot produce it, for two reasons:
 
 - **`APP_KEY` must be base64-encoded 32 bytes.** `deploy.sh` generates
   `openssl rand -hex 32`, which Laravel rejects as the wrong key length.
@@ -87,15 +88,27 @@ ENVEOF
 chmod 600 ~/srv/pixelfed/config/instance.env
 ```
 
-Then:
+Second, seed `storage/` from the image. The image ships that tree populated
+(`framework/views`, `framework/cache`, `app/...`), and a bind mount over it hides
+all of it — podman bind mounts do not copy image content the way named volumes
+do. Skip this and the app dies on start with
+`InvalidArgumentException: Please provide a valid cache path`:
+
+```bash
+mkdir -p ~/srv/pixelfed/storage
+podman run --rm --entrypoint sh ghcr.io/pixelfed/pixelfed:latest \
+  -c 'cd /var/www/html && tar cf - storage' | tar xf - -C ~/srv/pixelfed/
+```
+
+Then deploy:
 
 ```bash
 nav deploy pixelfed
 ```
 
-First start is slow — three images, an empty MySQL datadir to initialise, then
-every Laravel migration and a cache rebuild before it answers. `start_timeout`
-allows 420s.
+First start is slow — three images, an empty database directory to initialise,
+then every Laravel migration and a cache rebuild before it answers.
+`start_timeout` allows 420s.
 
 ## Creating the admin account
 
@@ -111,42 +124,75 @@ Then grant admin on it:
 podman exec -it pixelfed-app php artisan user:admin <username>
 ```
 
-## Gotchas
+## Why it is built this way
 
-- **It cannot live under a sub-path.** Laravel builds URLs from `APP_URL`, and
-  ActivityPub actor and inbox endpoints must sit at the domain root. Hence
-  `https_port` rather than `/pixelfed/`.
-- **`host_header` is deliberately not `upstream`.** Rewriting `Host` to
+Nothing here needs action — these are settled choices, recorded so the next
+person does not "fix" them back.
+
+- **Its own HTTPS port, not a sub-path.** Laravel builds every URL from
+  `APP_URL`, and ActivityPub actor and inbox endpoints must sit at the domain
+  root, so `/pixelfed/` is not available to it.
+- **`host_header` is left alone, unlike qbittorrent's.** Rewriting `Host` to
   `127.0.0.1:8080` would make Laravel issue links and session cookies for the
   wrong origin — a login that appears to succeed and then bounces you back.
-- **Web routes 404 while the API answers 200** means a port crept into
-  `APP_DOMAIN`. See the env file above — `APP_URL` takes the port, `APP_DOMAIN`
-  must not. After correcting it, clear *both* caches: the domain is baked into
-  the route cache as well. `php artisan config:clear && php artisan route:clear`,
+- **MariaDB, not the `mysql:9` upstream's compose file names.** MySQL 9.6
+  removed `md5()` from generated-column expressions and Laravel Pulse's first
+  migration needs it (`key_hash` is `unhex(md5(key))`), so on 9.7 the app never
+  finishes starting. MariaDB permits it.
+- **Mixed `UserNS` across the stack.** The app image runs as `www-data` (uid 33)
+  and never as root, so it cannot chown its own storage — hence
+  `UserNS=keep-id:uid=33,gid=33`. The database and cache images are the
+  opposite: they start as root and drop privileges themselves, so they get none.
+- **Only the app container migrates.** The worker and scheduler run the same
+  image with `AUTORUN_LARAVEL_MIGRATION=false`, or three processes race the same
+  database.
+- **Federation is off.** A tailnet instance has no publicly resolvable name and
+  no inbound route, so other servers cannot deliver to it. It runs as a private
+  library.
+
+## If something looks wrong
+
+Symptoms and their usual cause. None of these is a known defect; they are what
+the common misconfigurations look like from the outside.
+
+- **Web routes 404 while `/api/v1/instance` answers 200** — a port has crept
+  into `APP_DOMAIN`. `APP_URL` takes the port; `APP_DOMAIN` and `ADMIN_DOMAIN`
+  must not, because Laravel matches route domains on `getHost()`, which strips
+  it. Fix the env file, then clear *both* caches, since the domain is baked into
+  the route cache too: `php artisan config:clear && php artisan route:clear`,
   then restart.
-- **The database must be MariaDB, not MySQL,** despite upstream's compose file
-  specifying `mysql:9`. Laravel Pulse's first migration creates a generated
-  column as `unhex(md5(key))`; MySQL rejects md5() there with error 3763 and the
-  app crash-loops before it ever serves. MariaDB permits it.
-- **`storage/` must be seeded from the image before first start.** The image
-  ships a populated tree (`framework/views`, `framework/cache`, `app/...`), and
-  a bind mount over it masks all of that — podman bind mounts do not copy image
-  content the way named volumes do. The symptom is `InvalidArgumentException:
-  Please provide a valid cache path`. Seed it with:
-  `podman run --rm --entrypoint sh <image> -c 'cd /var/www/html && tar cf - storage' | tar xf - -C ~/srv/pixelfed/`
-- **Change `APP_URL` and you must clear the config cache.** The value is baked
-  into `bootstrap/cache` on start: `podman exec pixelfed-app php artisan
-  config:clear`, then restart. This bites after any change of tailnet or port.
-- **The app image never runs as root.** It starts as `www-data` (uid 33) and
-  cannot chown its own storage, which is why the unit sets
-  `UserNS=keep-id:uid=33,gid=33`. The database and cache images are the opposite
-  — they start as root and drop privileges themselves, so they get no `UserNS=`.
-- **Horizon missing is a quiet failure.** The site looks healthy; uploads just
-  sit in "processing" forever. Check it first when media never appears:
-  `journalctl --user -u pixelfed-horizon.service -n 40`.
-- **No version tags are published upstream** — only `latest`, `dev`, `staging`
-  and commit-SHA tags. Combined with `AUTORUN_LARAVEL_MIGRATION=true`, a
-  redeploy can migrate the database one way with no pinned version to return to.
-  Take a copy of `~/srv/pixelfed/` before any deliberate update.
-- **Back up the database and `storage/` together.** Either one alone is useless:
-  the database holds the posts, `storage/` holds the images they point at.
+- **`InvalidArgumentException: Please provide a valid cache path` on start** —
+  `storage/` was not seeded, so the bind mount is masking the tree the image
+  ships. See the setup steps above.
+- **An upload succeeds but the image never renders** — check the queue worker
+  before anything else. The web container accepts uploads and returns success
+  immediately; the resizing and thumbnails happen in a queued job that Horizon
+  drains, and if Horizon is down those jobs simply sit in Redis with nothing
+  logged and no error raised. Queue depth is the better signal than the journal:
+
+  ```bash
+  podman exec pixelfed-horizon php artisan horizon:status
+  podman exec pixelfed-redis redis-cli llen horizon-queues:mmo
+  ```
+
+  `Horizon is running` with `mmo` at or near zero is healthy. A non-zero and
+  growing `mmo` means jobs are arriving and nobody is draining them — then read
+  `journalctl --user -u pixelfed-horizon.service -n 40` to find out why. Note
+  that account deletion is queued the same way, on the `high` queue.
+- **A deploy reports success while a worker is dead.** `deploy.sh` only waits on
+  `pixelfed.service`, and the workers are attached with a deliberately weak
+  `Wants=` so a failing worker leaves the site up rather than taking it down.
+  Worth a glance at `systemctl --user is-active pixelfed-horizon.service` after
+  any deploy.
+
+## Operating it
+
+- **Changing `APP_URL` means clearing the config cache.** The value is baked into
+  `bootstrap/cache` on start: `podman exec pixelfed-app php artisan config:clear`,
+  then restart. This bites after any change of tailnet or port.
+- **Back up the database and `storage/` together.** Either alone is useless: the
+  database holds the posts, `storage/` holds the images they point at.
+- **Upstream publishes no version tags** — only `latest`, `dev`, `staging` and
+  commit SHAs. With `AUTORUN_LARAVEL_MIGRATION=true`, a redeploy can migrate the
+  database one way with no pinned version to return to. Take a copy of
+  `~/srv/pixelfed/` before any deliberate update.
