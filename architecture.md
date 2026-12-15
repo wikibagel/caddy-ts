@@ -130,7 +130,7 @@ unit files. `deploy.sh <name> [<name>...]` does the rest.
 | Key | Purpose |
 |---|---|
 | `app_name` | unit name, container name, and `~/srv/<name>` |
-| `image_source` | `registry` (pull a published image) or `source` (download and build) |
+| `image_source` | `registry` (pull a published image), `source` (download a tarball and build it), or `local` (build this app's own Dockerfile, beside its app.toml) |
 | `image`, `image_tag` | image to pull, or tag to build |
 | `extra_images` | companion images for a multi-container app |
 | `source_tarball` | upstream source when no usable image exists |
