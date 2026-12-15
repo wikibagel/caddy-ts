@@ -123,8 +123,9 @@ contains your tailnet name and so is never committed.
 
 ## napster
 
-A server for the original Napster 2.0 BETA 9 client, built from a protocol
-substrate vendored into this repo. The worked example for an app with **no HTTP
+A server for the original Napster 2.0 BETA 9 client — build `02b09`, with the
+primitive's observed behaviours captured against BETA 9.4 specifically — built
+from a protocol substrate vendored into this repo. The worked example for an app with **no HTTP
 surface whatsoever**: every one of its three ports is binary TCP, so there is no
 Caddy route at all and `route_name` is empty.
 
