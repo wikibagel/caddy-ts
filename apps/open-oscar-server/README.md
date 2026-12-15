@@ -32,6 +32,37 @@ The unit asserts this file exists. Without it the server would advertise
 `127.0.0.1`, start cleanly, and be unreachable to every client — so it fails
 loudly instead.
 
+Then deploy:
+
+```sh
+nav deploy open-oscar-server
+```
+
+The first one is slower than the other apps and for a different reason: there is
+no published image, so Podman compiles the Go binary from source. Later deploys
+reuse the build cache and are quick.
+
+Building from source needs a registry for upstream's unqualified `FROM
+golang:...` to resolve against. `install.sh` writes
+`~/.config/containers/registries.conf` for exactly this, but a host set up
+before that was added will not have it, and the build fails on its first line:
+
+```
+short-name "golang:1.27.2-alpine" did not resolve to an alias and no
+unqualified-search registries are defined
+```
+
+If that happens, create the file and deploy again:
+
+```sh
+mkdir -p ~/.config/containers
+echo 'unqualified-search-registries = ["docker.io"]' \
+  > ~/.config/containers/registries.conf
+```
+
+Apps that pull a published image name it in full in `app.toml`, which is why
+nothing else here needs this.
+
 ## Ports
 
 | Port | Protocol | How it is reached |
