@@ -46,6 +46,9 @@ That is the whole boundary, so keep ufw active.
 
 ## Creating accounts
 
+Accounts are created deliberately, never by signing on: `DISABLE_AUTH=false`
+means an unknown screen name is rejected rather than provisioned.
+
 The management API has no authentication, which is why it is not routed. Reach
 it from the machine itself:
 
@@ -71,8 +74,12 @@ Then point a client at the advertised address, port 5190.
 - **Its own HTTPS port, not a sub-path.** The WebAPI has no base-path setting,
   and CORS matches on the origin — scheme, host and port — which a sub-path
   cannot change.
-- **Legacy ICQ off.** It is UDP, and `direct_ports` does not understand UDP, so
-  publishing it would mean a port nothing here can check or confine.
+- **Legacy ICQ off.** `ICQ_LEGACY_ENABLED=false` turns off only the vintage ICQ
+  protocols, v2–v5, which are UDP — and `direct_ports` does not understand UDP,
+  so publishing that port would mean one nothing here can check or confine. It
+  is not all ICQ: an ICQ client that speaks OSCAR connects on 5190 like any
+  other, accounts carry an `is_icq` flag, and the management API has
+  `PUT /user/{screenname}/icq` for UINs.
 - **Relay off.** The rendezvous relay carries direct IM and file transfers
   through the server so clients need no port forwarding. Turning it on needs
   either its own direct port or `RELAY_SHARED_PORT_WAIT`, which delays *every*

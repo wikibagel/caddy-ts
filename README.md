@@ -16,7 +16,10 @@ carry declares `direct_ports` and serves those itself, still tailnet-only.
   cache on a private network, from one `app.toml`.
 - **[open-oscar-server](apps/open-oscar-server/)** — an AIM/ICQ server for
   vintage chat clients, and the example for an app Caddy cannot fully proxy:
-  its protocol ports are served directly, its web API routed as usual.
+  its protocol ports are served directly, its web API routed as usual. As
+  packaged, accounts are created deliberately with a `curl` to its management
+  API rather than by anyone who signs on, and the vintage ICQ protocols (v2–v5,
+  which are UDP) are off; ICQ clients that speak OSCAR still work.
 
 The first two deploy as they are; the third needs one file written by hand
 first. Anything else you package stays on your own machine by design.

@@ -61,8 +61,10 @@ Environment=WEBAPI_LISTENERS=0.0.0.0:8081
 # at login. That must be false for anything anyone else can reach.
 Environment=DISABLE_AUTH=false
 
-# Legacy ICQ is UDP, which direct_ports does not support, so leave it off
-# rather than publish a port nothing here can check or confine.
+# Only the vintage ICQ protocols, v2-v5, which are UDP. direct_ports does not
+# support UDP, so leave them off rather than publish a port nothing here can
+# check or confine. ICQ clients that speak OSCAR are unaffected: they connect
+# on 5190 like any other client.
 Environment=ICQ_LEGACY_ENABLED=false
 
 # The rendezvous relay carries direct IM and file transfers through the server

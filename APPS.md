@@ -107,7 +107,9 @@ What it shows that the other two do not:
 - **An upstream default that had to be overridden.** `config/settings.env` ships
   `DISABLE_AUTH=true`, which skips the password check and creates an account for
   any screen name offered at login — fine on a laptop, wrong when everyone on
-  the tailnet can reach port 5190.
+  the tailnet can reach port 5190. With it `false`, accounts are created
+  deliberately through the management API and an unknown screen name is simply
+  rejected.
 - **A management API kept off the tailnet.** It creates accounts and has no
   authentication, so it stays on loopback and is reached over SSH.
 
