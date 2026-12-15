@@ -144,11 +144,40 @@ unit files. `deploy.sh <name> [<name>...]` does the rest.
 | `config_files` | files to copy into the app's config directory |
 | `extra_dirs` | host directories the unit bind-mounts that nothing else creates |
 | `start_timeout` | how long to wait for it to come up |
+| `direct_ports` | host ports the app serves itself, unproxied, for protocols Caddy cannot carry |
 
 `app.toml` is read as data, not sourced: a helper parses it, rejects unknown
 keys, and emits shell-quoted assignments. The list-valued keys (`extra_images`,
-`secrets_env`, `config_files`, `extra_dirs`) are TOML arrays and become bash
-arrays, so a value containing a space stays one value.
+`secrets_env`, `config_files`, `extra_dirs`, `direct_ports`) are TOML arrays and
+become bash arrays, so a value containing a space stays one value.
+
+### Apps that are not behind Caddy
+
+Caddy reverse-proxies HTTP. An app whose protocol is not HTTP — a game server, a
+chat protocol, anything speaking raw TCP — cannot be routed through it, because
+this build has no `layer4` plugin. Such an app still belongs here for everything
+else caddy-ts does: units, secrets, directories, `check`, `deploy`, `doctor`.
+
+`direct_ports` names the host ports it serves itself:
+
+```toml
+route_name = "oscar"          # its HTTP half, proxied as usual
+backend_port = 8081
+direct_ports = [5190, 9898]   # its protocol ports, dialed directly
+```
+
+Per-port, not per-app, because an app can need both at once. A port named here
+is exempt from the loopback-only rule and is never proxied; every other port
+stays loopback-only and the rule still applies to it.
+
+What confines these ports is the firewall, not Caddy. `install.sh` allows all
+inbound traffic on `tailscale0` and ufw denies inbound elsewhere, so a port
+published on `0.0.0.0` is reachable from the tailnet and nowhere else. No
+per-port rule is needed. The corollary is that **ufw being active is the whole
+boundary** for these apps, so `deploy.sh` warns when it cannot confirm that, and
+`nav check` reports each direct port as an `info` line rather than passing it
+silently. Before trusting a new direct port, confirm from another device that
+the tailnet address answers and the LAN address does not.
 
 What a run does:
 

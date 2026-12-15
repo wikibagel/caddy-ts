@@ -34,7 +34,7 @@ ALLOWED_KEYS = {
     "app_name", "image_source", "image", "image_tag", "extra_images",
     "source_tarball", "patch_dockerfile", "route_name", "backend_port",
     "https_port", "strip_prefix", "host_header", "secrets_env",
-    "config_files", "extra_dirs", "start_timeout",
+    "config_files", "extra_dirs", "start_timeout", "direct_ports",
 }
 SECRET_WORDS = re.compile(r"(PASS|SECRET|TOKEN|KEY|CREDENTIAL)", re.I)
 SRV = "%h/srv/"
@@ -132,6 +132,14 @@ def check_app(name):
         img = values(items, "Image")[0]
         if ":" not in img.rsplit("/", 1)[-1] or img.endswith(":latest"):
             f.append(("info", f"image {img} is not pinned to a version tag"))
+        # A localhost/ image is built here and exists in no registry. Without
+        # Pull=never, a missing image makes systemd try to pull from a registry
+        # host called "localhost", which fails with a TLS error that names
+        # nothing useful instead of saying the image was never built.
+        if img.startswith("localhost/") and "never" not in values(items, "Pull"):
+            f.append(("error", f"Image={img} is built locally but Pull=never is "
+                               f"not set; a missing image will fail as a "
+                               f"registry lookup for \"localhost\" instead"))
 
     ports = values(items, "PublishPort")
     network = (values(items, "Network") or [""])[0]
@@ -159,11 +167,29 @@ def check_app(name):
                           "since nothing else keeps it off the tailnet"))
     elif not ports:
         f.append(("error", "no PublishPort=: the route has nothing to reach"))
+    # direct_ports names the host ports this app serves itself, unproxied,
+    # because Caddy cannot carry their protocol. They are reachable on the
+    # tailnet; ufw's tailscale0 rule is what keeps them off every other
+    # interface, so each one is reported rather than passing silently.
+    direct = {int(x) for x in cfg.get("direct_ports", []) if str(x).isdigit()}
     for p in ports:
-        if not p.startswith("127.0.0.1:"):
+        if p.startswith("127.0.0.1:"):
+            continue
+        if host_port(p) in direct:
+            f.append(("info", f"PublishPort={p} is reachable on the tailnet, "
+                              f"by direct_ports; Caddy does not proxy it"))
+        else:
             f.append(("error", f"PublishPort={p} is not loopback-only; "
-                               f"use 127.0.0.1:<port>:<port>"))
+                               f"use 127.0.0.1:<port>:<port>, or name the host "
+                               f"port in direct_ports if it cannot be proxied"))
     hosts = {host_port(p) for p in ports} - {None}
+    for d in sorted(direct - hosts):
+        f.append(("error", f"direct_ports lists {d}, which no PublishPort= "
+                           f"publishes; it grants nothing"))
+    if direct and cfg.get("backend_port") in direct and cfg.get("route_name"):
+        f.append(("warn", f"backend_port={cfg.get('backend_port')} is in "
+                          f"direct_ports while route_name is set, so the same "
+                          f"port is both proxied and served directly"))
     if cfg and hosts and cfg.get("backend_port") not in hosts:
         f.append(("error", f"app.toml backend_port={cfg.get('backend_port')} "
                            f"matches no PublishPort host port ({sorted(hosts)})"))
@@ -307,6 +333,26 @@ def backend_port(name):
         return None
 
 
+def direct_ports(name):
+    """Host ports an app serves itself, from its app.toml. Empty on any error."""
+    try:
+        cfg = tomllib.loads((APPS / name / "app.toml").read_text())
+        return [int(x) for x in cfg.get("direct_ports", []) if str(x).isdigit()]
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+
+
+def listening(port):
+    """True if anything on the host listens on this TCP port, any address.
+
+    Unlike port_answers() this does not connect: a direct_ports app speaks its
+    own protocol, which may not tolerate an empty connection, and it is not
+    bound to loopback for us to reach anyway.
+    """
+    rc, out = sh("ss", "-tln")
+    return rc == 0 and bool(re.search(rf":{int(port)}\b", out))
+
+
 def port_answers(port):
     try:
         socket.create_connection(("127.0.0.1", int(port)), timeout=2).close()
@@ -432,6 +478,16 @@ def cmd_doctor(a):
                     f"Likely the app listens on a different port inside the "
                     f"container (compare PublishPort and backend_port), or it "
                     f"listens on 127.0.0.1 inside the container instead of 0.0.0.0.")
+            for dport in direct_ports(name):
+                if st.get("ActiveState") == "active" and not listening(dport):
+                    state_hints.append(
+                        f"The unit is running but nothing is listening on port "
+                        f"{dport}, which direct_ports says this app serves "
+                        f"itself. Check the app's own bind address: a process "
+                        f"bound to 127.0.0.1 inside the container cannot be "
+                        f"reached however the port is published. Confirm ufw is "
+                        f"active too, since the tailscale0 rule is what keeps "
+                        f"this port off your other interfaces.")
     lines = text.splitlines()
     for pat, hint in RULES:
         rx = re.compile(pat, re.I)

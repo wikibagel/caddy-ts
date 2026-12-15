@@ -73,6 +73,7 @@ deploy_one() {
     local STRIP_PREFIX SOURCE_TARBALL PATCH_DOCKERFILE HTTPS_PORT
     local HOST_HEADER
     local -a EXTRA_IMAGES=() SECRETS_ENV=() CONFIG_FILES=() EXTRA_DIRS=()
+    local -a DIRECT_PORTS=()
     IMAGE_SOURCE="source"; ROUTE_NAME=""; STRIP_PREFIX="true"; HTTPS_PORT=""
     PATCH_DOCKERFILE=""; IMAGE=""; IMAGE_TAG=""
     HOST_HEADER=""
@@ -202,7 +203,19 @@ deploy_one() {
         return 1
     fi
 
-    info "Waiting for ${APP_NAME}.service on 127.0.0.1:${BACKEND_PORT}..."
+    # A port named in direct_ports is served by the app itself, on the tailnet,
+    # so it is not on loopback for us to look for. Match the port on any
+    # address in that case; everything else stays loopback-only.
+    local want="127.0.0.1:${BACKEND_PORT}" where="127.0.0.1:${BACKEND_PORT}"
+    local pd
+    for pd in "${DIRECT_PORTS[@]}"; do
+        if [[ "$pd" == "$BACKEND_PORT" ]]; then
+            want=":${BACKEND_PORT}"; where="port ${BACKEND_PORT} (direct)"
+            break
+        fi
+    done
+
+    info "Waiting for ${APP_NAME}.service on ${where}..."
     local up=false
     for i in $(seq 1 "${START_TIMEOUT:-90}"); do
         # The port alone proves nothing. A container that shares another
@@ -211,7 +224,7 @@ deploy_one() {
         # rootlessport answers on 8080 while qBittorrent is crash-looping.
         # The unit has to be active as well.
         if systemctl --user is-active --quiet "${APP_NAME}.service" \
-           && ss -tln 2>/dev/null | grep -q "127.0.0.1:${BACKEND_PORT}"; then
+           && ss -tln 2>/dev/null | grep -q "${want}"; then
             up=true; break
         fi
         sleep 1
@@ -221,7 +234,25 @@ deploy_one() {
         warn "Check: journalctl --user -u ${APP_NAME}.service -n 40"
         return 1
     fi
-    info "${APP_NAME}.service active and answering on 127.0.0.1:${BACKEND_PORT}"
+    info "${APP_NAME}.service active and answering on ${where}"
+
+    # ---------------- direct ports ----------------
+    # Nothing to configure: install.sh's rule already allows every port on
+    # tailscale0, and ufw denies inbound everywhere else. That rule is the whole
+    # boundary for these ports, so say so loudly when it is not in force.
+    if [[ ${#DIRECT_PORTS[@]} -gt 0 ]]; then
+        # Not `ufw status`: that needs root, and a deploy must never prompt for
+        # a password. Both signals below are readable as a normal user.
+        if ! { [[ "$(systemctl is-active ufw 2>/dev/null)" == "active" ]] \
+               && grep -qi '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; }; then
+            warn "${APP_NAME} serves ports ${DIRECT_PORTS[*]} itself, but ufw is"
+            warn "not active or could not be read. Those ports are then reachable"
+            warn "from every network this machine is on, not just the tailnet."
+            warn "Check: sudo ufw status verbose"
+        else
+            info "Ports ${DIRECT_PORTS[*]} served directly, tailnet-only via ufw."
+        fi
+    fi
 
     # ---------------- caddy route ----------------
     if [[ -z "$ROUTE_NAME" ]]; then
@@ -300,16 +331,21 @@ for app in "${APPS[@]}"; do
     # could disagree with it.
     # Clear first: this eval runs in the top-level shell, so without the unset a
     # key absent from one app.toml would silently inherit the previous app's value.
-    unset ROUTE_NAME BACKEND_PORT HTTPS_PORT
+    unset ROUTE_NAME BACKEND_PORT HTTPS_PORT DIRECT_PORTS
+    declare -a DIRECT_PORTS=()
     eval "$(python3 -I "${SCRIPT_DIR}/read-app-toml.py" "${SCRIPT_DIR}/${app}/app.toml")"
     rn="${ROUTE_NAME:-}"; bp="${BACKEND_PORT:-}"; hp="${HTTPS_PORT:-}"
     if [[ -n "$hp" ]]; then
         printf '  %-10s https://%s:%s/\n' "$app" "$HOSTNAME_TS" "$hp"
     elif [[ -n "$rn" ]]; then
         printf '  %-10s https://%s/%s/\n' "$app" "$HOSTNAME_TS" "$rn"
-    else
+    elif [[ ${#DIRECT_PORTS[@]} -eq 0 ]]; then
         printf '  %-10s internal only, 127.0.0.1:%s\n' "$app" "$bp"
     fi
+    # Not proxied and not loopback: print what a client actually dials.
+    for dp in "${DIRECT_PORTS[@]}"; do
+        printf '  %-10s %s:%s (direct, not proxied)\n' "$app" "$HOSTNAME_TS" "$dp"
+    done
 done
 
 if [[ ${#FAILED[@]} -gt 0 ]]; then

@@ -1,7 +1,9 @@
 __pycache__/
 
 # Apps are local to each machine; only the worked examples are tracked.
-# zimi is the single-container example, pixelfed the multi-container one.
+# zimi is the single-container example, pixelfed the multi-container one,
+# open-oscar-server the one Caddy cannot fully proxy.
 apps/*/
 !apps/zimi/
 !apps/pixelfed/
+!apps/open-oscar-server/

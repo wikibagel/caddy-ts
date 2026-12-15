@@ -1,0 +1,45 @@
+# open-oscar-server — AIM/ICQ (OSCAR) server for vintage instant messaging
+# clients. The first app here that Caddy cannot fully proxy: OSCAR and TOC are
+# raw TCP protocols, so those ports are served by the app itself. See
+# "Apps that are not behind Caddy" in architecture.md.
+app_name = "open-oscar-server"
+
+# No published image: the Dockerfile builds the Go binary from source.
+image_source = "source"
+source_tarball = "https://github.com/mk6i/open-oscar-server/archive/refs/tags/v0.25.0.tar.gz"
+image_tag = "localhost/open-oscar-server:v0.25.0"
+
+# The HTTP half: the WebAPI, which serves browser-based clients such as AIM
+# Express. This is all Caddy can carry, and it is what the readiness check
+# watches.
+route_name = "oscar"
+backend_port = 8081
+# Its own HTTPS port rather than a sub-path: the WebAPI serves fixed paths and
+# has no base-path setting, and CORS is matched on the origin (scheme, host and
+# port), which a sub-path cannot change.
+https_port = 8446
+strip_prefix = true
+
+# The protocol half. Caddy has no layer4 plugin in this build, and OSCAR
+# publishes the address clients must dial (OSCAR_ADVERTISED_LISTENERS_PLAIN),
+# so a loopback bind would be unreachable to any real client. ufw's tailscale0
+# rule is what keeps these off every other interface.
+#   5190  OSCAR, the protocol AIM clients speak
+#   9898  TOC, the older line-based protocol
+# Legacy ICQ (UDP 4000) is deliberately left out: direct_ports does not
+# understand UDP, so it would be half-supported.
+direct_ports = [5190, 9898]
+
+# The management API is how accounts are created. It stays on loopback and is
+# not routed, so it is reachable over SSH and from nowhere else.
+
+# None: the tailnet-dependent settings live in config/instance.env, which is
+# written once by hand and never committed. See this app's README.
+config_files = []
+secrets_env = []
+
+# deploy.sh already creates config/ and data/, and the SQLite database lives
+# in data/, so there is nothing extra to make.
+
+# A Go build from source on first deploy, then a fast start.
+start_timeout = 120

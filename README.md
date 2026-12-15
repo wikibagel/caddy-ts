@@ -3,9 +3,10 @@
 **Self-host apps on your tailnet from a TOML file: one deploy script turns it into a rootless container, a systemd service and an HTTPS route. Nothing is public, there is no daemon, and an agent can do the packaging.**
 
 caddy-ts is the glue between four things you may already trust: Tailscale, Caddy, rootless Podman and systemd. It adds almost no software of its own: a declaration per app (`app.toml` and a Quadlet unit), one deploy script, and a generator that writes the Caddyfile and a roster page. Think Docker Compose, Traefik and a Tailscale sidecar collapsed into plain files.
+Most apps are reached over HTTPS through Caddy; one whose protocol Caddy cannot
+carry declares `direct_ports` and serves those itself, still tailnet-only.
 
-**[The apps](APPS.md)** — two worked examples ship with the repo, and both
-deploy as they are:
+**[The apps](APPS.md)** — three worked examples ship with the repo:
 
 - **[zimi](apps/zimi/)** — a searchable offline library of Kiwix ZIM files
   (Wikipedia and the like), and the single-container example to copy when
@@ -13,8 +14,12 @@ deploy as they are:
 - **[pixelfed](apps/pixelfed/)** — federated photo sharing, and the
   multi-container example: a web app, queue worker, scheduler, database and
   cache on a private network, from one `app.toml`.
+- **[open-oscar-server](apps/open-oscar-server/)** — an AIM/ICQ server for
+  vintage chat clients, and the example for an app Caddy cannot fully proxy:
+  its protocol ports are served directly, its web API routed as usual.
 
-Anything else you package stays on your own machine by design.
+The first two deploy as they are; the third needs one file written by hand
+first. Anything else you package stays on your own machine by design.
 
 The rest of this page is the technical detail: how the pieces fit, how to set up
 the host, and how to package an app of your own.
@@ -179,6 +184,18 @@ than through `config_files`, which is re-copied on every run. Read
 one-time setup is a prerequisite, and the unit asserts it so a missing file
 fails fast instead of crash-looping.
 
+`apps/open-oscar-server/` is the third, for an app that **Caddy cannot fully
+proxy**. Caddy reverse-proxies HTTP; this one speaks OSCAR and TOC, raw TCP
+protocols, and there is no `layer4` plugin in this build. Those ports are named
+in `direct_ports` and served by the app itself, while its web API is routed as
+usual — per-port, because it needs both at once. What confines the direct ports
+is ufw's `tailscale0` rule rather than Caddy, so they are reachable from the
+tailnet and nowhere else; `nav check` reports each one instead of letting it
+pass silently. It is also the first app built from source rather than pulled,
+which is what `image_source = "source"` and `Pull=never` are for. See
+[`apps/open-oscar-server/README.md`](apps/open-oscar-server/README.md) and
+[Apps that are not behind Caddy](architecture.md#apps-that-are-not-behind-caddy).
+
 ### Writing the files by hand
 
 Each app is two files in `apps/<name>/`. Copy `apps/zimi/` and edit it.
@@ -304,6 +321,7 @@ apps/deploy.sh              generic app deployment driver
 apps/read-app-toml.py       parses app.toml for deploy.sh
 apps/zimi/                  worked example app (single container)
 apps/pixelfed/              worked example app (five containers)
+apps/open-oscar-server/     worked example app (not behind Caddy)
 tools/nav.py                navigator: pack, check, deploy, status, logs, doctor
 
 ~/.config/caddy-ts/services.toml   the live registry

@@ -34,11 +34,12 @@ Given an app (a Dockerfile, an image name, or its docs), produce two files in `a
 
 ## Unit file checklist
 
-- `PublishPort=127.0.0.1:<port>:<port>`, never a bare port. Caddy is the only listener on a routable address.
+- `PublishPort=127.0.0.1:<port>:<port>`, never a bare port. Caddy is the only listener on a routable address. The one exception is an app whose protocol Caddy cannot proxy: name those host ports in `direct_ports` and publish them on `0.0.0.0`. ufw's `tailscale0` rule is then the only thing confining them, so use it only when the protocol genuinely rules out proxying, never for convenience.
 - No secrets in `Environment=` lines. Name them in `secrets_env` and have the app read them from a file at runtime.
 - Volumes under `%h/srv/<name>/` with `:Z`. List any directory beyond `config/` and `data/` in `extra_dirs`, because Podman will not create a missing bind-mount source.
 - Keep host files owned by the user: `UserNS=keep-id:uid=<uid>,gid=<gid>`, or run as container-root for images that drop privileges themselves.
 - `Restart=on-failure`, and a `TimeoutStartSec` large enough for a slow first boot or pull.
+- `Pull=never` for an image built from source (`localhost/...`). Without it a missing image is reported as a failed registry lookup for a host called "localhost", which names nothing useful.
 - No `After=network-online.target`; it does nothing in a user unit.
 - If the app cannot live under a sub-path, set `https_port` so it gets its own HTTPS port. If it validates `Host`, set `host_header = "upstream"`. If it builds redirects, set its trusted proxy to the user-mode networking address, not `127.0.0.1`.
 

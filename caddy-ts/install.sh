@@ -86,6 +86,27 @@ fi
 loginctl enable-linger "$USER"
 info "loginctl linger enabled for ${USER}"
 
+# Unqualified image names need a registry to resolve against. Debian and Ubuntu
+# ship no unqualified-search-registries, so an app built from source fails on
+# upstream's own Dockerfile, which almost always writes FROM plainly:
+#   short-name "golang:1.27-alpine" did not resolve to an alias and no
+#   unqualified-search registries are defined
+# Apps that pull a published image are unaffected, because app.toml names those
+# in full, which is why this only surfaces on the first source build.
+# docker.io alone, so a short name cannot silently resolve somewhere else.
+_reg="${HOME}/.config/containers/registries.conf"
+if [[ -f "$_reg" ]]; then
+    info "Registry config already present: ${_reg}"
+else
+    mkdir -p "$(dirname "$_reg")"
+    cat > "$_reg" <<'REGCONF'
+# Written by caddy-ts install.sh. Lets an upstream Dockerfile's unqualified
+# "FROM golang:1.27-alpine" resolve. Only docker.io, deliberately.
+unqualified-search-registries = ["docker.io"]
+REGCONF
+    info "Wrote ${_reg} (unqualified-search-registries = docker.io)"
+fi
+
 # ============================================================
 # 2. Go
 # ============================================================

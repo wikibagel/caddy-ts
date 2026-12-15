@@ -1,0 +1,84 @@
+[Unit]
+Description=open-oscar-server (AIM/ICQ server for vintage clients)
+Documentation=https://github.com/mk6i/open-oscar-server
+
+# The advertised address and the WebAPI's allowed origins both contain this
+# machine's tailnet name, which must not be committed, so they live in a file
+# written once by hand. Without it the server would advertise 127.0.0.1 and no
+# client could connect, so fail loudly rather than start useless.
+AssertPathExists=%h/srv/open-oscar-server/config/instance.env
+
+[Container]
+Image=localhost/open-oscar-server:v0.25.0
+ContainerName=open-oscar-server
+
+# Built locally from source, so there is no registry to fetch it from. Without
+# this, a missing image makes systemd try to pull "localhost/..." as if it were
+# a registry host, which fails with a TLS error that says nothing useful. With
+# it the failure names the real problem: the image is not built.
+Pull=never
+
+EnvironmentFile=%h/srv/open-oscar-server/config/instance.env
+
+# --- proxied by Caddy -------------------------------------------------
+# WebAPI, for browser-based clients. Caddy fronts it at :8446.
+PublishPort=127.0.0.1:8081:8081
+
+# Management API: account creation and administration. Loopback only and not
+# routed, because it has no authentication of its own — reach it over SSH:
+#   curl http://127.0.0.1:8082/user --json '{"screen_name":"...","password":"..."}'
+PublishPort=127.0.0.1:8082:8082
+
+# --- served by the app itself, on the tailnet -------------------------
+# Named in direct_ports. Not proxied: OSCAR and TOC are not HTTP, and clients
+# dial these ports directly at the advertised address.
+PublishPort=0.0.0.0:5190:5190
+PublishPort=0.0.0.0:9898:9898
+
+# No UserNS=keep-id: this image runs as root and never drops privileges, so
+# under rootless Podman container root already maps to your own uid, and the
+# database below comes out owned by you. keep-id would instead map root to a
+# subuid that cannot write it.
+
+# The SQLite database, created on first start. This is the accounts, buddy
+# lists and offline messages: the thing to back up.
+Volume=%h/srv/open-oscar-server/data:/data:Z
+Environment=DB_PATH=/data/oscar.sqlite
+
+# --- listeners --------------------------------------------------------
+# Bind every listener to 0.0.0.0 *inside* the container; what confines them is
+# PublishPort above, plus ufw on the host. A listener bound to 127.0.0.1 in
+# here would be unreachable even through a published port.
+Environment=OSCAR_LISTENERS=LOCAL://0.0.0.0:5190
+Environment=TOC_LISTENERS=0.0.0.0:9898
+Environment=API_LISTENER=0.0.0.0:8082
+Environment=WEBAPI_ENABLED=true
+Environment=WEBAPI_LISTENERS=0.0.0.0:8081
+
+# --- behaviour --------------------------------------------------------
+# Upstream ships DISABLE_AUTH=true in config/settings.env for development: it
+# skips the password check and creates an account for any screen name offered
+# at login. That must be false for anything anyone else can reach.
+Environment=DISABLE_AUTH=false
+
+# Legacy ICQ is UDP, which direct_ports does not support, so leave it off
+# rather than publish a port nothing here can check or confine.
+Environment=ICQ_LEGACY_ENABLED=false
+
+# The rendezvous relay carries direct IM and file transfers through the server
+# so clients need no port forwarding. Off until wanted: on, it would need its
+# own direct port, or RELAY_SHARED_PORT_WAIT, which delays every OSCAR
+# connection by that long before the server says hello.
+Environment=RELAY_ENABLED=false
+
+Environment=DISABLE_MULTI_LOGIN_NOTIF=true
+Environment=LOG_LEVEL=info
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+# A Go binary: fast to start. The source build happens before this.
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

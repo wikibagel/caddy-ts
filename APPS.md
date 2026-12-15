@@ -5,7 +5,13 @@ and the Quadlet unit (or units) that define its containers. `deploy.sh` reads
 those, installs the units, waits for the app to answer, registers its route and
 reloads Caddy.
 
-Two are tracked here as worked examples. Everything else you package stays local
+Not every app is proxied. One whose protocol is not HTTP — raw TCP, a chat or
+game protocol — cannot pass through Caddy, and names the ports it serves itself
+in `direct_ports`. It still gets everything else: a unit, secrets, directories,
+`check`, `deploy` and `doctor`. See
+[Apps that are not behind Caddy](architecture.md#apps-that-are-not-behind-caddy).
+
+Three are tracked here as worked examples. Everything else you package stays local
 to your machine by design — `.gitignore` keeps `apps/*/` out of the repo, so your
 own apps and the addresses they run at are never committed.
 
@@ -13,6 +19,7 @@ own apps and the addresses they run at are never committed.
 |---|---|---|
 | [zimi](apps/zimi/) | one container | own HTTPS port, 8444 |
 | [pixelfed](apps/pixelfed/) | five containers on a private network | own HTTPS port, 8445 |
+| [open-oscar-server](apps/open-oscar-server/) | one container, built from source | own HTTPS port 8446, plus two ports it serves itself |
 
 ---
 
@@ -80,3 +87,31 @@ generated-column expressions, which Laravel Pulse's first migration needs, so on
 tailnet-only instance has no publicly resolvable name and no inbound route for
 other servers to deliver to — it runs as a private library, which is the honest
 trade for keeping nothing exposed.
+
+## open-oscar-server
+
+An AIM/ICQ server for vintage instant messaging clients, built from source
+because upstream publishes no image. The worked example for an app **Caddy
+cannot fully proxy**: OSCAR and TOC are raw TCP, so those ports are named in
+`direct_ports` and served by the app itself, while its WebAPI is routed as
+usual. Read
+[Apps that are not behind Caddy](architecture.md#apps-that-are-not-behind-caddy)
+alongside it.
+
+What it shows that the other two do not:
+
+- **`direct_ports`**, per-port rather than per-app, because this app needs both
+  shapes at once: HTTP through Caddy and protocol ports dialed directly.
+- **A source build**, pinned to a release tag, with `Pull=never` because a
+  locally built image exists in no registry.
+- **An upstream default that had to be overridden.** `config/settings.env` ships
+  `DISABLE_AUTH=true`, which skips the password check and creates an account for
+  any screen name offered at login — fine on a laptop, wrong when everyone on
+  the tailnet can reach port 5190.
+- **A management API kept off the tailnet.** It creates accounts and has no
+  authentication, so it stays on loopback and is reached over SSH.
+
+Its ports are confined by ufw's `tailscale0` rule and nothing else, so keep ufw
+active. See [its README](apps/open-oscar-server/README.md) for setup, which
+needs one file written by hand: the address the server tells clients to dial
+contains your tailnet name and so is never committed.
