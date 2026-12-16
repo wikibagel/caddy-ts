@@ -422,6 +422,13 @@ RULES = [
     (r"newuidmap|newgidmap|not enough ids|insufficient ids|no subuid",
      "Rootless user-namespace mapping failed. Check that your user has ranges "
      "in /etc/subuid and /etc/subgid, then run: podman system migrate"),
+    (r"unresolvable CDI devices",
+     "Podman has no GPU device spec it can read for AddDevice=. Run "
+     "`nvidia-ctk cdi list`: if it lists no GPU, install the NVIDIA Container "
+     "Toolkit. If it does, the spec is too new for Podman 4.x: put "
+     "NVIDIA_CTK_CDI_GENERATE_FEATURE_FLAGS=no-additional-gids-for-device-nodes "
+     "in /etc/nvidia-container-toolkit/nvidia-cdi-refresh.env, delete any "
+     "/etc/cdi/nvidia.yaml, and run: sudo systemctl restart nvidia-cdi-refresh"),
     (r"no space left on device",
      "The disk is full. Check df -h and podman system df; podman image prune "
      "can free space."),
