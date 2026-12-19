@@ -32,9 +32,10 @@ APPS = ROOT / "apps"
 # Keys apps/read-app-toml.py accepts; keep in step with architecture.md.
 ALLOWED_KEYS = {
     "app_name", "image_source", "image", "image_tag", "extra_images",
-    "source_tarball", "patch_dockerfile", "route_name", "backend_port",
-    "https_port", "strip_prefix", "host_header", "secrets_env",
-    "config_files", "extra_dirs", "start_timeout", "direct_ports",
+    "source_tarball", "source_sha256", "patch_dockerfile", "route_name",
+    "backend_port", "https_port", "strip_prefix", "host_header",
+    "secrets_env", "config_files", "extra_dirs", "start_timeout",
+    "direct_ports", "direct_bind",
 }
 SECRET_WORDS = re.compile(r"(PASS|SECRET|TOKEN|KEY|CREDENTIAL)", re.I)
 SRV = "%h/srv/"
@@ -130,8 +131,39 @@ def check_app(name):
         f.append(("error", "no Image= in [Container]"))
     else:
         img = values(items, "Image")[0]
-        if ":" not in img.rsplit("/", 1)[-1] or img.endswith(":latest"):
-            f.append(("info", f"image {img} is not pinned to a version tag"))
+        ref = img.rsplit("/", 1)[-1]
+        # A floating tag means an upgrade can change what runs without anyone
+        # reading about it, so this is an error rather than a note. A digest is
+        # the only thing that names one exact build; a version tag at least
+        # names a release, hence the softer line for that case.
+        if "@sha256:" in img:
+            pass
+        elif img.startswith("localhost/"):
+            # Built here from source. There is no registry digest to pin to;
+            # source_sha256 in app.toml is what pins this one.
+            if not cfg.get("source_sha256"):
+                f.append(("warn", "image is built from source but app.toml has no "
+                                  "source_sha256; the download is taken on trust. "
+                                  "deploy.sh prints the hash to pin."))
+        elif ":" not in ref or ref.endswith(":latest"):
+            f.append(("error", f"Image={img} has no version tag (or is :latest), so "
+                               f"it can change under you; pin it to a tag and a "
+                               f"@sha256: digest"))
+        else:
+            f.append(("warn", f"Image={img} names a tag but no @sha256: digest, so "
+                              f"the tag can be repointed at a different build"))
+        # Several units of one app must name the same build, or a worker ends up
+        # running code the app has already migrated past.
+        for other in sorted(d.glob("*.container")):
+            if other == unit_path:
+                continue
+            oimgs = values(parse_unit(other.read_text()), "Image")
+            img_base = img.split("@")[0].rsplit(":", 1)[0]
+            for oi in oimgs:
+                if oi.split("@")[0].rsplit(":", 1)[0] == img_base and oi != img:
+                    f.append(("error", f"{other.name} uses the same image as "
+                                       f"{unit_path.name} but a different "
+                                       f"version: {oi}"))
         # A localhost/ image is built here and exists in no registry. Without
         # Pull=never, a missing image makes systemd try to pull from a registry
         # host called "localhost", which fails with a TLS error that names
@@ -183,9 +215,23 @@ def check_app(name):
                                f"use 127.0.0.1:<port>:<port>, or name the host "
                                f"port in direct_ports if it cannot be proxied"))
     hosts = {host_port(p) for p in ports} - {None}
-    for d in sorted(direct - hosts):
-        f.append(("error", f"direct_ports lists {d}, which no PublishPort= "
-                           f"publishes; it grants nothing"))
+    # Not `for d in ...`: d is the app directory, and the quadlet dry-run at the
+    # end of this function passes it as QUADLET_UNIT_DIRS.
+    for unpublished in sorted(direct - hosts):
+        f.append(("error", f"direct_ports lists {unpublished}, which no "
+                           f"PublishPort= publishes; it grants nothing"))
+    bind = cfg.get("direct_bind", "")
+    if bind and bind != "tailscale4":
+        f.append(("error", f"direct_bind must be \"tailscale4\" or absent, "
+                           f"not {bind!r}"))
+    elif bind and not direct:
+        f.append(("error", "direct_bind is set but direct_ports is empty, so it "
+                           "narrows nothing"))
+    elif direct and not bind:
+        f.append(("info", "direct_ports without direct_bind: ufw's tailscale0 rule "
+                          "is the only thing keeping these ports off the LAN. "
+                          "direct_bind = \"tailscale4\" publishes them on the "
+                          "tailnet address instead (IPv4 only)."))
     if direct and cfg.get("backend_port") in direct and cfg.get("route_name"):
         f.append(("warn", f"backend_port={cfg.get('backend_port')} is in "
                           f"direct_ports while route_name is set, so the same "
@@ -219,6 +265,23 @@ def check_app(name):
     if not values(items, "UserNS"):
         f.append(("info", "no UserNS=; add keep-id if the app writes to bind mounts "
                           "you want to own"))
+
+    # Container hardening. Under rootless Podman an escape lands as your login
+    # user, so these are the cheap limits on what the process inside can do
+    # before that question even arises. None of them is right for every image,
+    # which is why only the first is a warning.
+    if "true" not in [v.lower() for v in values(items, "NoNewPrivileges")]:
+        f.append(("warn", "no NoNewPrivileges=true; nothing in a container should "
+                          "need to gain privileges, and dropping them (gosu, "
+                          "su-exec) still works with it set"))
+    if not any(v.lower() == "all" for v in values(items, "DropCapability")):
+        f.append(("info", "no DropCapability=ALL; add it unless the entrypoint "
+                          "starts as root and drops privileges itself, which "
+                          "needs CHOWN, SETUID, SETGID and DAC_OVERRIDE"))
+    if "true" not in [v.lower() for v in values(items, "ReadOnly")]:
+        f.append(("info", "no ReadOnly=true; worth trying for an app that writes "
+                          "only to its volumes, with ReadOnlyTmpfs=true beside it"))
+
     restart = values(items, "Restart")
     if not restart:
         f.append(("warn", "no Restart=; add Restart=on-failure"))
@@ -402,6 +465,23 @@ RULES = [
     (r"(statfs|lstat) .*no such file or directory",
      "A bind-mount folder does not exist on the host and Podman will not create "
      "it. Add it to extra_dirs in app.toml (or mkdir it), then redeploy."),
+    (r"read-only file ?system|readonly file ?system",
+     "Something in the container tried to write outside its volumes and "
+     "ReadOnly=true made the image tree read-only. Either mount the path it "
+     "wants as a Volume= under %h/srv/{name}/, or take ReadOnly=true out of "
+     "the unit."),
+    (r"(gosu|su-exec|setgid|setuid|setgroups|chown|chmod)[^\n]{0,80}"
+     r"operation not permitted|"
+     r"operation not permitted[^\n]{0,80}(setgid|setuid|chown|chmod)",
+     "The entrypoint could not drop privileges or fix ownership, which needs "
+     "CHOWN, SETUID, SETGID and DAC_OVERRIDE. DropCapability=ALL takes those "
+     "away. Remove it from this unit for an image that starts as root and "
+     "drops privileges itself, and say so in a comment."),
+    (r"cannot assign requested address|address not available",
+     "A PublishPort= names a host address this machine does not have. With "
+     "direct_bind set, deploy.sh wrote this node's tailnet address into the "
+     "installed unit, and the node's address has changed since. Redeploy to "
+     "re-read it: nav deploy {name}"),
     (r"permission denied",
      "A file or folder is not accessible. Check UserNS=keep-id (or the "
      "container's user), who owns the host folder, and the :Z label on Volume=."),

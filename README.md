@@ -30,7 +30,7 @@ the host, and how to package an app of your own.
 What sets it apart:
 
 - **Tailnet-only by construction.** Caddy gets real certificates from Tailscale, and every container publishes to `127.0.0.1`. There is no public listener to misconfigure.
-- **No daemon, one root process.** Rootless Podman runs each app as a systemd user service. Only Caddy is root, so it can ask `tailscaled` for certificates, and no socket is handed to anything.
+- **No daemon, no root process.** Rootless Podman runs each app as a systemd user service, and Caddy runs as an unprivileged `caddy` user with one capability: binding 80 and 443. No socket is handed to anything.
 - **Declarative and repeatable.** The app and its route are plain files you can read and version. Deploying pulls or builds the image, installs the unit, waits until the port answers, then reloads Caddy once.
 - **Packaged by an agent, then learned by you.** `AGENTS.md` lets Claude Code, Codex or any agent write the unit and deploy. `nav` lints the files and `nav doctor` turns platform errors into plain hints. Teaching mode narrates the work, so after a few apps you can do it without the agent.
 - **Few pieces, built-ins first.** systemd supervises, Quadlet defines containers, Caddy proxies. The only code is shell and one Python generator, with no extra daemon, database or dashboard.
@@ -44,7 +44,7 @@ What sets it apart:
 | `app.toml` plus Quadlet unit | A `docker-compose.yml` service |
 | `deploy.sh` (pull, secrets, install, wait until ready, route) | `docker compose up -d` plus your own glue scripts |
 | `services.toml`, generated into a Caddyfile | Traefik or caddy-docker-proxy, discovering containers by labels |
-| Caddy with Tailscale certificates | A Tailscale sidecar per service, or TSDProxy |
+| Caddy with Tailscale certificates, running unprivileged | A Tailscale sidecar per service, or TSDProxy |
 | Rootless Podman and systemd user units | The Docker daemon, run as root, with restart policies |
 | `nav pack` (drafts the files from a `podman run` or compose file) | Hand-converting a compose file, or running `podlet` yourself |
 | `nav check` (lints the unit and `app.toml` before deploy) | Finding out from a failed start, or a `hadolint`-style linter plus your own notes |
@@ -53,7 +53,7 @@ What sets it apart:
 
 ## Where caddy-ts is stronger
 
-- **No daemon socket:** label-based proxies read the Docker socket, which gives the proxy root-equivalent reach. Here nothing touches a socket, and only Caddy is root.
+- **No daemon socket:** label-based proxies read the Docker socket, which gives the proxy root-equivalent reach. Here nothing touches a socket, and the proxy is not root either.
 - **One hostname:** one machine name and one proxy, instead of a sidecar or tailnet node per service.
 - **Real lifecycle:** systemd supervises each app, and `deploy.sh` waits until the unit is active and its port answers before it reloads Caddy.
 - **Declarations are plain files:** the route and the app are TOML you can read and version, not labels buried in a compose file.
@@ -79,8 +79,14 @@ would ever be read and no app would start. Confirm with `podman --version`
 before you begin; 4.4 or newer is the floor.
 
 **1. Install the host side.** Run as your normal user, not root. It verifies
-Tailscale, installs Podman and Go, builds Caddy with the Tailscale plugin, and
-starts it. Idempotent, so it is safe to re-run.
+Tailscale, installs Podman and Go, builds Caddy with the Tailscale plugin,
+creates the unprivileged `caddy` user it runs as, permits that user to fetch
+tailnet certificates, and starts it. Idempotent, so it is safe to re-run.
+
+It touches two things outside this project: it adds `TS_PERMIT_CERT_UID=caddy`
+to `/etc/default/tailscaled` and restarts `tailscaled`, which briefly drops the
+tailnet connection. If something else on the host already holds
+`TS_PERMIT_CERT_UID`, it stops and says so rather than taking it away.
 
 ```bash
 bash caddy-ts/install.sh
@@ -224,7 +230,7 @@ Where the information usually comes from:
 
 | You need | Look in |
 |---|---|
-| Image name and a version tag | The project's README or its registry page (Docker Hub, ghcr.io). Pin a tag. |
+| Image name, a version tag and its digest | The project's README or its registry page (Docker Hub, ghcr.io). Pin both: `name:tag@sha256:...`, from `podman image inspect <image> --format '{{.Digest}}'` after pulling it. |
 | Listening port | The Dockerfile's `EXPOSE`, the README, or `ports:` in a compose file |
 | Volumes | The Dockerfile's `VOLUME`, `volumes:` in a compose file, or the README's notes on data |
 | Environment variables | `environment:` in a compose file, `.env.example`, or the README. Names like `PASSWORD`, `KEY` and `TOKEN` are secrets. |
@@ -239,9 +245,11 @@ Run `nav check <name>` when both files exist, and it tells you what's wrong befo
 Whoever writes the `.container` file, a person or an agent, check these before deploying:
 
 - `PublishPort=127.0.0.1:<port>:<port>`, never a bare port
+- `Image=` pinned to a tag *and* an `@sha256:` digest, and the same digest in every unit of a multi-container app
 - No secrets in `Environment=` lines; declare them in `secrets_env` and read them from a file at runtime
 - Volumes under `%h/srv/<name>/` with `:Z`, and any extra host directory listed in `extra_dirs`
 - Files on the host stay yours: `UserNS=keep-id:uid=...,gid=...`, or run as container-root
+- `NoNewPrivileges=true` always, `DropCapability=ALL` unless the entrypoint starts as root and drops privileges itself, and `ReadOnly=true` with `ReadOnlyTmpfs=true` where the app writes only to its volumes
 - `Restart=on-failure`, and a generous `TimeoutStartSec` for a slow first boot
 - No `After=network-online.target`; it does nothing in a user unit
 - Behind the proxy: set a base path, the `Host` header handling and the trusted proxy where the app needs them (see Gotchas in `architecture.md`)
@@ -362,8 +370,9 @@ This is worth testing rather than assuming. Some apps do not survive it:
   letting an app index it.
 - **An unpinned image can migrate your data one way.** Redeploying pulls a newer
   `:latest`, and a schema migration that runs on first start is rarely
-  reversible. Pin a version tag for anything whose data you would miss, and take
-  a copy before a deliberate upgrade.
+  reversible. Every image here is pinned to a tag *and* an `@sha256:` digest, and
+  `nav check` reports an unpinned one as an error — a tag can be repointed at a
+  different build, a digest cannot. Take a copy before a deliberate upgrade.
 - **Ownership has to stay consistent.** Switching a unit between
   `UserNS=keep-id` and running as container-root changes which uid owns the
   files already on disk. Pick one per app and stay with it, or `chown` the tree
@@ -390,10 +399,23 @@ the live one, so a bad edit fails loudly and leaves the running config alone.
 
 ## One thing not to change
 
-The Caddy systemd unit deliberately has no `User=` line, so Caddy runs as root.
-A non-root Caddy cannot ask `tailscaled` for a certificate unless you also set
-`TS_PERMIT_CERT_UID=caddy` in `/etc/default/tailscaled` and restart it. Adding
-`User=caddy` on its own breaks HTTPS immediately.
+The Caddy service runs as the unprivileged `caddy` user, and that depends on two
+settings that have to move together:
+
+- `AmbientCapabilities=CAP_NET_BIND_SERVICE` in the unit, so it can bind 80
+  and 443.
+- `TS_PERMIT_CERT_UID=caddy` in `/etc/default/tailscaled`, so `tailscaled` will
+  hand a certificate to a uid that is not root. Only one uid can be permitted
+  at a time.
+
+`install.sh` writes both. Removing either breaks it, and the second breaks it in
+the confusing direction: the service starts cleanly, then fails every TLS
+handshake with nothing in `systemctl status` to say why. `install.sh` ends by
+making an HTTPS request to the node, for exactly that reason.
+
+The Caddyfile is `root:caddy` mode 640 and `/etc/caddy` is mode 750, so the
+service can read its config and other local users cannot. `gen-caddyfile.py`
+sets that on every write — it has to, because `regen.sh` replaces the file.
 
 ## License
 

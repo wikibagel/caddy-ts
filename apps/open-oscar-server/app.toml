@@ -8,6 +8,20 @@ app_name = "open-oscar-server"
 image_source = "source"
 source_tarball = "https://github.com/mk6i/open-oscar-server/archive/refs/tags/v0.25.0.tar.gz"
 image_tag = "localhost/open-oscar-server:v0.25.0"
+# The hash of the tarball above. What is downloaded here is what gets compiled
+# and run, so it is checked before anything is built, and a mismatch aborts the
+# deploy without building.
+#
+# Not filled in: this has to be the hash of the archive you actually built from,
+# not one taken on faith from somewhere else. Deploy once and `deploy.sh` prints
+# the hash it saw; paste it here, in quotes, and every later deploy verifies it.
+#
+# One caveat specific to GitHub: these /archive/ tarballs are generated on
+# demand, and GitHub has changed how it compresses them before, which changed
+# the hash of archives whose contents had not changed at all. If this ever
+# fails on a tag you have not touched, check the release itself before assuming
+# the worst — and if the contents really are the same, update the hash.
+# source_sha256 = ""
 
 # The HTTP half: the WebAPI, which serves browser-based clients such as AIM
 # Express. This is all Caddy can carry, and it is what the readiness check
@@ -29,6 +43,20 @@ strip_prefix = true
 # Legacy ICQ (UDP 4000) is deliberately left out: direct_ports does not
 # understand UDP, so it would be half-supported.
 direct_ports = [5190, 9898]
+
+# Publish those ports on this node's tailnet address instead of 0.0.0.0, so
+# that ufw is no longer the only thing keeping them off the LAN. deploy.sh
+# substitutes the address into the installed copy of the unit; the unit in this
+# repo keeps 0.0.0.0, because the address names the machine.
+#
+# Off by default, because it costs two things:
+#   - IPv4 only. A client reaching this node over the tailnet's IPv6 address
+#     would no longer find these ports. Vintage AIM and TOC clients are IPv4,
+#     so for this app that costs nothing.
+#   - The installed unit then names an address. If this node ever leaves and
+#     rejoins the tailnet with a different address, the container fails to
+#     start with "cannot assign requested address" until it is redeployed.
+# direct_bind = "tailscale4"
 
 # The management API is how accounts are created. It stays on loopback and is
 # not routed, so it is reachable over SSH and from nowhere else.

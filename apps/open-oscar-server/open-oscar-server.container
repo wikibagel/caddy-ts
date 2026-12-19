@@ -18,6 +18,23 @@ ContainerName=open-oscar-server
 # it the failure names the real problem: the image is not built.
 Pull=never
 
+# --- hardening --------------------------------------------------------
+# A static Go binary. It runs as container-root (rootless Podman maps that to
+# your own uid) and never drops privileges, so it asks the kernel for nothing
+# and needs no capabilities: every listener it opens is above 1024.
+#
+# ReadOnly makes the image's filesystem read-only; the only thing it writes is
+# the SQLite database, which lives on the /data bind mount and stays writable.
+# ReadOnlyTmpfs gives it /tmp, /run and /var/tmp as tmpfs anyway — stated
+# explicitly because Podman's default for it has moved between releases.
+#
+# If the unit ever fails to start with a read-only or permission error from
+# somewhere other than /data, ReadOnly=true is the line to take out first.
+NoNewPrivileges=true
+DropCapability=ALL
+ReadOnly=true
+ReadOnlyTmpfs=true
+
 EnvironmentFile=%h/srv/open-oscar-server/config/instance.env
 
 # --- proxied by Caddy -------------------------------------------------

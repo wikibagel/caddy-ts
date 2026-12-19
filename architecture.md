@@ -6,7 +6,7 @@ packaged, and the conventions that keep it predictable.
 ## Shape
 
 ```
-tailnet  ──TLS──>  Caddy (root, :80/:443 + extra ports)
+tailnet  ──TLS──>  Caddy (user "caddy", :80/:443 + extra ports)
                       │  reverse_proxy to 127.0.0.1:<port>
                       v
                    rootless Podman containers, Quadlet-managed
@@ -26,6 +26,17 @@ listens on a public interface and no router ports are opened.
   names are public; access is not.
 - Containers publish to `127.0.0.1` only, so Caddy is the sole way in.
 - The credential that matters is the Tailscale account.
+- **Nothing here runs as root.** Caddy is the one process tailnet traffic
+  reaches directly, and it is a custom build with a third-party plugin, so it
+  runs as an unprivileged `caddy` user with `CAP_NET_BIND_SERVICE` and nothing
+  else. Apps are rootless Podman user units.
+- **What is still shared.** Every app runs under your login user, through
+  `keep-id` or as container-root, so a container escape lands as *you* and can
+  reach `~/srv` and `~/.config`. A `caddy-ts` service user would separate that;
+  it is not built yet.
+- Images are pinned to a tag and an `@sha256:` digest, and source builds are
+  checked against `source_sha256`, so an upgrade is something you choose rather
+  than something that arrives.
 
 ## Layout
 
@@ -55,19 +66,51 @@ tools/                  operational scripts (setup, checks, backups)
 
 `install.sh` verifies Tailscale is connected, installs Podman, installs Go,
 **builds Caddy with `xcaddy --with github.com/tailscale/caddy-tailscale`** into
-`/usr/local/bin/caddy`, applies `cap_net_bind_service` to the binary, writes an
-initial Caddyfile, installs a systemd unit, and enables `loginctl linger` so
-user services survive logout.
+`/usr/local/bin/caddy`, creates the `caddy` system user, permits that user to
+fetch tailnet certificates, writes an initial Caddyfile, installs a systemd
+unit, and enables `loginctl linger` so user services survive logout.
 
-Two details that are easy to get wrong:
+### Running it unprivileged
 
-- **The Caddy service runs as root** (no `User=` line), with
-  `HOME=/var/lib/caddy` so certificate storage lands in a stable place rather
-  than the working directory. The `setcap` is belt-and-braces.
-- **Do not add `User=caddy` without also setting `TS_PERMIT_CERT_UID=caddy`** in
-  `/etc/default/tailscaled` and restarting `tailscaled`. A non-root Caddy cannot
-  ask tailscaled for a certificate, and HTTPS breaks immediately. As long as it
-  runs as root, that variable is unnecessary.
+The proxy is the piece most worth constraining: it is the only thing tailnet
+traffic reaches directly, it is a build nobody else is running, and it carries a
+third-party plugin. So it is `User=caddy`, and three things make that work:
+
+- **`AmbientCapabilities=CAP_NET_BIND_SERVICE`** in the unit, for ports 80 and
+  443. Ambient, not a file capability on the binary: `xcaddy` replaces the
+  binary on every rebuild, which would drop a `setcap`, and `NoNewPrivileges=`
+  in the same unit would make a file capability ineffective anyway.
+  `CapabilityBoundingSet` is the same single capability, so that is all it can
+  ever hold.
+- **`TS_PERMIT_CERT_UID=caddy`** in `/etc/default/tailscaled`, with
+  `tailscaled` restarted. Without it `tailscaled` refuses to hand a certificate
+  to a uid that is not root, and this breaks in the confusing direction: the
+  service starts cleanly and then fails every TLS handshake, with nothing in
+  `systemctl status` to say why. Only one uid can be permitted at a time, so
+  `install.sh` refuses to overwrite an existing value. It ends with an actual
+  HTTPS request to the node rather than trusting `is-active`.
+- **The Caddyfile has to be readable by that user.** `/etc/caddy` is
+  `root:caddy` mode 750 and the Caddyfile is `root:caddy` mode 640, so the
+  service reads its config and other local users cannot see which internal port
+  backs which service. `gen-caddyfile.py` sets owner and mode on the temp file
+  *before* the rename, so the live path is never briefly unreadable — the
+  default from `mkstemp` is 0600 root:root, which the service cannot read at
+  all. A host with no `caddy` group falls back to 644, for a Caddy still
+  running as root.
+
+`HOME=/var/lib/caddy` with `StateDirectory=caddy` keeps certificate storage in a
+stable place rather than the working directory; systemd creates it owned by
+`caddy`, mode 700. The rest of the unit is ordinary systemd sandboxing:
+`ProtectSystem=full`, `ProtectHome=true` (so a bug in the proxy cannot read
+`~/srv` or the registry in `~/.config/caddy-ts`), `PrivateTmp`,
+`PrivateDevices`, the `Protect*` kernel options, and
+`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` — `AF_UNIX` is
+load-bearing, because that is how it reaches tailscaled's local API.
+
+What is **not** constrained: the admin endpoint on `127.0.0.1:2019` has no
+authentication, as Caddy ships it. It is loopback-only, so the exposure is to
+local users, and it now reconfigures an unprivileged process rather than a root
+one.
 
 Certificates are requested explicitly per site block:
 
@@ -134,6 +177,7 @@ unit files. `deploy.sh <name> [<name>...]` does the rest.
 | `image`, `image_tag` | image to pull, or tag to build |
 | `extra_images` | companion images for a multi-container app |
 | `source_tarball` | upstream source when no usable image exists |
+| `source_sha256` | sha256 of that tarball, checked before anything is built |
 | `patch_dockerfile` | build a layer on top of upstream to patch its bugs |
 | `route_name` | path segment; empty means internal-only, no Caddy route |
 | `backend_port` | loopback port, used for the route and the readiness check |
@@ -145,6 +189,7 @@ unit files. `deploy.sh <name> [<name>...]` does the rest.
 | `extra_dirs` | host directories the unit bind-mounts that nothing else creates |
 | `start_timeout` | how long to wait for it to come up |
 | `direct_ports` | host ports the app serves itself, unproxied, for protocols Caddy cannot carry |
+| `direct_bind` | `"tailscale4"` to publish those ports on the node's tailnet address instead of `0.0.0.0` |
 
 `app.toml` is read as data, not sourced: a helper parses it, rejects unknown
 keys, and emits shell-quoted assignments. The list-valued keys (`extra_images`,
@@ -178,6 +223,21 @@ boundary** for these apps, so `deploy.sh` warns when it cannot confirm that, and
 `nav check` reports each direct port as an `info` line rather than passing it
 silently. Before trusting a new direct port, confirm from another device that
 the tailnet address answers and the LAN address does not.
+
+`direct_bind = "tailscale4"` takes the firewall out of that sentence. The port
+is then published on this node's own tailnet address rather than `0.0.0.0`, so
+it is not on the LAN even with ufw stopped. The address identifies the machine
+and cannot be committed, so the unit in the repo keeps `0.0.0.0` and `deploy.sh`
+substitutes the real address into the copy it installs under
+`~/.config/containers/systemd/`. Two costs, which is why it is opt-in per app:
+
+- **IPv4 only.** A client reaching the node over the tailnet's IPv6 address
+  stops finding these ports. For protocols whose clients are IPv4 anyway — AIM
+  and TOC, for instance — that costs nothing.
+- **The installed unit names an address.** If the node leaves and rejoins the
+  tailnet with a different address, the container fails to start with "cannot
+  assign requested address" until it is redeployed. A deploy re-reads the
+  address every time; a reboot does not.
 
 What a run does:
 
@@ -220,6 +280,21 @@ and an upgrade is one rebuild away.
   `data/` are created automatically; anything else must be declared.
 - **Secrets never live in units.** Prefer a file read at runtime over an
   environment variable, so the value stays out of `podman inspect`.
+- **Images are pinned to a tag and an `@sha256:` digest.** A tag can be
+  repointed at a different build; a digest cannot. `nav check` treats a missing
+  or `:latest` tag as an error and a missing digest as a warning, and reports
+  two units of one app that name different builds as an error — a worker running
+  code the app has already migrated past is the failure that catches. A
+  `localhost/` image is built here and has no registry digest; `source_sha256`
+  pins that one instead.
+- **Containers are hardened where the image allows it.** `NoNewPrivileges=true`
+  on everything: nothing in a container should need to *gain* privilege, and
+  giving it up (`gosu`, `su-exec`) still works with it set. `DropCapability=ALL`
+  except where the entrypoint starts as root and drops privileges itself, which
+  needs `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE` — the database and cache
+  images are the examples here. `ReadOnly=true` with `ReadOnlyTmpfs=true` where
+  the app writes only to its volumes, which in practice means a static binary.
+  `nav check` reports each of these when it is missing.
 
 ## Gotchas
 

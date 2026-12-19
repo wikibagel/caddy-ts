@@ -7,13 +7,19 @@
 # because APP_KEY and the database password cannot be invented by deploy.sh.
 app_name = "pixelfed"
 image_source = "registry"
-image = "ghcr.io/pixelfed/pixelfed:latest"
+# Pinned by digest; upstream publishes no version tags. This must match the
+# Image= in pixelfed.container, pixelfed-horizon.container and
+# pixelfed-scheduler.container — all four name the same build.
+image = "ghcr.io/pixelfed/pixelfed:latest@sha256:4557e8fbe9fca97562bf95116b786b890a7f3db74bac4361816d53be5fb5b5e0"
 # Pulled for the db and cache. The worker and scheduler reuse the app image.
 #
 # MariaDB, not the mysql:9 upstream's compose file names: MySQL 9.7 rejects
 # the md5() generated column in Laravel Pulse's first migration and the app
 # never starts. See pixelfed-db.container for the full reasoning.
-extra_images = ["docker.io/library/mariadb:11", "docker.io/library/redis:8-alpine"]
+extra_images = [
+    "docker.io/library/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8",
+    "docker.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2",
+]
 route_name = "pixelfed"
 # FrankenPHP serves HTTP on 8080 inside the container (CADDY_HTTP_PORT=8080,
 # SSL_MODE=off by default, so TLS is left to Caddy).

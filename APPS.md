@@ -69,6 +69,13 @@ It shows the things that only appear at that size:
 - **mixed `UserNS`** — `keep-id:uid=33` for an image that runs as `www-data` and
   never as root, so it cannot chown its own mount; and none at all for images
   that start as root and drop privileges themselves
+- **hardening that differs per image for the same reason** — the three
+  containers that run as `www-data` take `DropCapability=ALL`; the database and
+  cache keep their capabilities, because `gosu` and `su-exec` need them to drop
+  to an unprivileged user at all. All five take `NoNewPrivileges=true`.
+- **one digest across three units** — the app, the worker and the scheduler
+  share an image, and `nav check` errors if they drift apart, because a worker
+  running code the app has already migrated past is a quiet failure
 - migrations confined to **one** unit, so three containers off the same image do
   not race the same database
 - two secrets `deploy.sh` cannot generate: a key with a required format, and one
@@ -103,7 +110,13 @@ What it shows that the other two do not:
 - **`direct_ports`**, per-port rather than per-app, because this app needs both
   shapes at once: HTTP through Caddy and protocol ports dialed directly.
 - **A source build**, pinned to a release tag, with `Pull=never` because a
-  locally built image exists in no registry.
+  locally built image exists in no registry. A locally built image has no
+  registry digest to pin, so `source_sha256` pins the downloaded tarball
+  instead — what arrives over the wire is what gets compiled and run.
+- **The full hardening set.** A static Go binary that writes only to its SQLite
+  database on a bind mount, so it takes `NoNewPrivileges`, `DropCapability=ALL`
+  and `ReadOnly=true` together. The other apps show why that combination is
+  rarer than it looks.
 - **An upstream default that had to be overridden.** `config/settings.env` ships
   `DISABLE_AUTH=true`, which skips the password check and creates an account for
   any screen name offered at login — fine on a laptop, wrong when everyone on

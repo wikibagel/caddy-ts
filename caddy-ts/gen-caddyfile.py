@@ -12,11 +12,19 @@ Usage:
         [--reload]
 """
 import argparse
+import grp
 import json
 import os
 import subprocess
 import sys
 import tempfile
+
+# The unprivileged account the caddy service runs as (see install.sh). The
+# Caddyfile is written root:<this group>, mode 640: root writes it, the service
+# reads it, and no other local user can see which ports back which service.
+# If the group does not exist the file falls back to world-readable 644, which
+# is what a host still running Caddy as root needs.
+CADDY_GROUP = "caddy"
 
 
 def parse_services_toml(path):
@@ -359,6 +367,14 @@ def validate_caddyfile(path):
     return False, "\n".join(err[-4:]) if err else "unknown validation error"
 
 
+def caddy_gid():
+    """GID of the group the caddy service runs under, or None if there is none."""
+    try:
+        return grp.getgrnam(CADDY_GROUP).gr_gid
+    except KeyError:
+        return None
+
+
 def write_atomic(path, content):
     """Write content to path atomically, but only if Caddy accepts it.
 
@@ -366,12 +382,30 @@ def write_atomic(path, content):
     a syntax error is written to /etc/caddy/Caddyfile and only discovered when
     the reload fails, leaving a broken file on disk that the next restart
     would pick up.
+
+    Ownership and mode are set on the temp file, before the rename, so the
+    live path is never briefly unreadable by the service. mkstemp makes the
+    file 0600 root:root, which an unprivileged Caddy cannot read at all — the
+    service would start and then fail to load its config.
     """
     directory = os.path.dirname(os.path.abspath(path))
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".Caddyfile.tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(content)
+        gid = caddy_gid()
+        if gid is not None:
+            try:
+                os.chown(tmp_path, 0, gid)
+                os.chmod(tmp_path, 0o640)
+            except PermissionError:
+                # Not run as root. Leave the mode alone rather than write a
+                # file the service cannot read; install.sh fixes it.
+                print(f"WARNING: cannot set {CADDY_GROUP} ownership on "
+                      f"{path} (not running as root).", file=sys.stderr)
+        else:
+            # No caddy group on this host, so Caddy is still running as root.
+            os.chmod(tmp_path, 0o644)
         ok, msg = validate_caddyfile(tmp_path)
         if not ok:
             print("ERROR: generated Caddyfile is invalid; live config left "

@@ -5,7 +5,9 @@ Description=Pixelfed cache and queue (Redis)
 Documentation=https://hub.docker.com/_/redis
 
 [Container]
-Image=docker.io/library/redis:8-alpine
+# Pinned by digest: `8-alpine` floats across the whole 8.x series. The tag is
+# kept as a label for which line this is; the digest is what Podman resolves.
+Image=docker.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 ContainerName=pixelfed-redis
 Network=pixelfed.network
 
@@ -15,6 +17,12 @@ Exec=redis-server --appendonly yes
 
 # As with the database, this image drops privileges itself, so no UserNS=.
 Volume=%h/srv/pixelfed/redis:/data:Z
+
+# --- hardening --------------------------------------------------------
+# As with the database: this image starts as root and drops to the redis user
+# with su-exec, so it keeps the capabilities that needs. NoNewPrivileges is
+# safe alongside that — dropping privilege is not gaining it.
+NoNewPrivileges=true
 
 [Service]
 Restart=on-failure
