@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Instructions for any coding agent that works on caddy-ts. There are two jobs: set up the host once, then package apps. Read `architecture.md` first; this file is the working checklist.
+Instructions for any coding agent that works on caddy-ts. There are three jobs: set up the host once, bring an already-set-up host up to date after a change to this repo, then package apps. Read `architecture.md` first; this file is the working checklist.
 
 ## Setting up caddy-ts (once per machine)
 
-Do this when `command -v caddy` finds nothing or `~/.config/caddy-ts/services.toml` does not exist. Follow "Getting started" in `README.md`. In order:
+Do this when `command -v caddy` finds nothing or `~/.config/caddy-ts/services.toml` does not exist. If both already exist, this section does **not** apply and "Upgrading a host that is already set up" does. Follow "Getting started" in `README.md`. In order:
 
 1. **Check the prerequisites.** Debian or Ubuntu with systemd and sudo, and Tailscale installed and connected (`tailscale status` works). Run as the person's normal user, never root.
 2. **Ask the person for the one step you cannot do.** HTTPS must be enabled for their tailnet: Tailscale admin console, DNS page, "Enable HTTPS". `install.sh` stops with a message if it is not, so ask first rather than after.
@@ -14,6 +14,29 @@ Do this when `command -v caddy` finds nothing or `~/.config/caddy-ts/services.to
 6. **Offer the zimi example as a first test:** `bash apps/deploy.sh zimi`. The script prints the address when it finishes. Give the person that address and say what the index page at the machine's main address shows.
 
 In teaching mode, explain each step as you take it: what `install.sh` builds and why Caddy runs unprivileged (and the two settings that make that possible), what `services.toml` is for, and what the first deploy proves.
+
+## Upgrading a host that is already set up
+
+When `git pull` brings in changes to `install.sh`, a unit file or `app.toml`, the host does not have them yet: the live Caddy unit is in `/etc/systemd/system/`, the live Quadlet units are in `~/.config/containers/systemd/`, and both are copies made at install or deploy time. Nothing takes effect until the relevant script re-runs.
+
+Read `git log --oneline` and the commit messages for what changed and why before touching anything. Then, in this order:
+
+1. **Re-run `bash caddy-ts/install.sh` if anything under `caddy-ts/` changed.** It is idempotent and it is the only thing that rewrites the Caddy unit, so a change there is inert until it runs. Tell the person first that it restarts `tailscaled`, which drops the tailnet for a moment — if you are working over the tailnet, your own connection goes with it.
+2. **Treat its closing TLS check as a gate, not a note.** The script ends by making a real HTTPS request to the node. If that warns instead of reporting a certificate in hand, stop. Do not deploy apps behind a proxy that is not serving: read `sudo journalctl -u caddy -n 50` and `grep TS_PERMIT_CERT_UID /etc/default/tailscaled`, and fix that first. Caddy running unprivileged fails this way — active, and then failing every handshake — so `systemctl is-active` is not evidence.
+3. **Deploy changed apps one at a time, simplest first.** `nav deploy <name>` per app, reading the result before starting the next. Not one command with several app names: that gives you one sudo prompt but no safe stopping point. Leave a multi-container app until last.
+4. **Back up before an app that migrates.** Any app whose first start after an image change runs a schema migration, Pixelfed included, needs a copy of its `~/srv/<name>/` database and media directories taken first. A migration is rarely reversible, and `--rebuild` on a newly pinned image is exactly when one runs.
+5. **Pin what a source build prints.** `deploy.sh` prints the sha256 of a downloaded tarball when `app.toml` has no `source_sha256`. After a build that worked, paste it into `app.toml` and commit it, so every later deploy verifies the download instead of trusting it.
+6. **Verify, then report.** `systemctl status caddy`, `nav status <name>` per app, and the app's own address in a browser if the person can check it. Say which apps moved to which image, and name anything you did not deploy.
+
+### When a hardened unit will not start
+
+Some options in a unit are judgements about what an image tolerates, not facts derived from it, and `nav check` cannot tell the difference. If a unit fails after an upgrade, suspect those before suspecting the app:
+
+- `ReadOnly=true` — a write outside the volumes. Take this out first.
+- `DropCapability=ALL` — an entrypoint that starts as root and drops privileges. It needs `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`.
+- `PublishPort=` naming a tailnet address, from `direct_bind` — the node's address has changed; redeploy re-reads it.
+
+`nav doctor <name>` recognises all three. Run it before reading the journal by hand. When you remove one of these, say in a comment on that line why the image cannot take it, so the next agent does not add it back.
 
 ## Your job
 
