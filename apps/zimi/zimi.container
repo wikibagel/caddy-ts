@@ -3,7 +3,16 @@ Description=Zimi (ZIM library server, reader and maker)
 Documentation=https://github.com/epheterson/zimi
 
 [Container]
-Image=docker.io/epheterson/zimi:latest
+# Pinned to a released version and its digest, not :latest. With a floating
+# tag, `deploy.sh zimi --rebuild` could change which code runs without anyone
+# reading a changelog. The digest is what Podman actually resolves; the tag is
+# there so a human can see which version it is.
+#
+# To move to a new version: read upstream's release notes, put the new tag
+# here, and get its digest with
+#   skopeo inspect docker://docker.io/epheterson/zimi:<tag> | grep Digest
+# or, after pulling it, `podman image inspect <image> --format '{{.Digest}}'`.
+Image=docker.io/epheterson/zimi:1.16.2@sha256:85c29351410178ecb32cce8db66d4f3a9ee662c489dc6c34f3fa450d3e1bda83
 ContainerName=zimi
 
 # Loopback only; Caddy fronts it at https://<tailscale-host>:8444/.
@@ -17,6 +26,15 @@ PublishPort=127.0.0.1:8899:8899
 # keep-id also makes the entrypoint skip its root-only chown, which is correct
 # because the directories are already yours.
 UserNS=keep-id:uid=1000,gid=1000
+
+# --- hardening --------------------------------------------------------
+# It runs as uid 1000 throughout and keep-id makes the entrypoint skip its
+# root-only chown, so there is no step here that needs a capability.
+# No ReadOnly=true: Zimi writes its indexes and vocabulary under /config, but
+# it has not been checked for writes elsewhere in the image, so that one is
+# left off rather than guessed at.
+NoNewPrivileges=true
+DropCapability=ALL
 
 Environment=ZIM_DIR=/zims
 Environment=ZIMI_DATA_DIR=/config

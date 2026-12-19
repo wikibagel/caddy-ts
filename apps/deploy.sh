@@ -70,13 +70,13 @@ deploy_one() {
 
     # Defaults, then the app's own settings.
     local APP_NAME IMAGE_SOURCE IMAGE IMAGE_TAG ROUTE_NAME BACKEND_PORT
-    local STRIP_PREFIX SOURCE_TARBALL PATCH_DOCKERFILE HTTPS_PORT
-    local HOST_HEADER
+    local STRIP_PREFIX SOURCE_TARBALL SOURCE_SHA256 PATCH_DOCKERFILE HTTPS_PORT
+    local HOST_HEADER DIRECT_BIND
     local -a EXTRA_IMAGES=() SECRETS_ENV=() CONFIG_FILES=() EXTRA_DIRS=()
     local -a DIRECT_PORTS=()
     IMAGE_SOURCE="source"; ROUTE_NAME=""; STRIP_PREFIX="true"; HTTPS_PORT=""
     PATCH_DOCKERFILE=""; IMAGE=""; IMAGE_TAG=""
-    HOST_HEADER=""
+    HOST_HEADER=""; SOURCE_SHA256=""; DIRECT_BIND=""
     # Read the config as data rather than sourcing it. `source app.conf` let a
     # config file run arbitrary commands during a deploy; the reader below parses
     # TOML, rejects unknown keys, and emits shell-quoted assignments only.
@@ -129,6 +129,27 @@ deploy_one() {
             # here; only podman build reads it, with the path passed in.
             info "Downloading source..."
             curl -fsSL -o "${DL_DIR}/src.tar.gz" "$SOURCE_TARBALL"
+            # What arrives over the wire decides what gets built and run, so
+            # check it against a pinned hash when the app declares one. Without
+            # one, print what we got so it can be pinned after a build that
+            # worked: trust it once, then pin it.
+            local _got
+            _got="$(sha256sum "${DL_DIR}/src.tar.gz" | cut -d' ' -f1)"
+            if [[ -n "$SOURCE_SHA256" ]]; then
+                if [[ "$_got" != "$SOURCE_SHA256" ]]; then
+                    rm -f "${DL_DIR}/src.tar.gz"
+                    die "${app}: source tarball does not match source_sha256.
+         expected ${SOURCE_SHA256}
+         got      ${_got}
+         Nothing was built. Either the download was tampered with, or upstream
+         re-cut the archive: check the release before changing the hash."
+                fi
+                info "Source checksum matches source_sha256"
+            else
+                warn "${app}/app.toml has no source_sha256, so the source is"
+                warn "taken on trust. Once this build works, pin it with:"
+                warn "  source_sha256 = \"${_got}\""
+            fi
             rm -rf "$SRC_DIR"; mkdir -p "$SRC_DIR"
             tar -xzf "${DL_DIR}/src.tar.gz" -C "$SRC_DIR" --strip-components=1
             [[ -f "${SRC_DIR}/Dockerfile" ]] \
@@ -176,12 +197,46 @@ deploy_one() {
     # Some apps are several containers plus a private network. Install every
     # quadlet file in the app directory, not just <app>.container. Networks
     # must land first so the generator can resolve them.
+    #
+    # direct_bind narrows the direct ports from 0.0.0.0 to this node's own
+    # tailnet address, so ufw stops being the only thing keeping them off the
+    # LAN. The address cannot live in the repo (it identifies the machine), so
+    # the unit files keep 0.0.0.0 and the copy installed under
+    # ~/.config/containers/systemd gets the real one substituted in.
+    local BIND_ADDR=""
+    case "$DIRECT_BIND" in
+        "") ;;
+        tailscale4)
+            [[ ${#DIRECT_PORTS[@]} -gt 0 ]] \
+                || die "${app}/app.toml: direct_bind is set but direct_ports is empty"
+            BIND_ADDR="$(tailscale ip -4 2>/dev/null | head -n1)"
+            # 100.64.0.0/10 is the range Tailscale assigns. Anything else means
+            # we asked the wrong thing, and binding to it would either fail or
+            # publish the port somewhere unintended.
+            [[ "$BIND_ADDR" =~ ^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\. ]] \
+                || die "${app}: direct_bind=tailscale4 needs this node's tailnet
+         address, but 'tailscale ip -4' gave '${BIND_ADDR:-nothing}'.
+         Check: tailscale status"
+            info "direct_bind=tailscale4: publishing ${DIRECT_PORTS[*]} on ${BIND_ADDR} only"
+            ;;
+        *) die "${app}/app.toml: direct_bind must be \"tailscale4\" or absent, not \"${DIRECT_BIND}\"" ;;
+    esac
+
     local installed=0
     for ext in network volume container; do
         for f in "${APP_DIR}"/*."${ext}"; do
             [[ -e "$f" ]] || continue
-            cp "$f" "${UNIT_DIR}/$(basename "$f")"
-            info "Unit installed: $(basename "$f")"
+            local base dest
+            base="$(basename "$f")"
+            dest="${UNIT_DIR}/${base}"
+            cp "$f" "$dest"
+            if [[ -n "$BIND_ADDR" ]]; then
+                local dp
+                for dp in "${DIRECT_PORTS[@]}"; do
+                    sed -i -E "s|^(PublishPort=)0\.0\.0\.0:(${dp}:)|\1${BIND_ADDR}:\2|" "$dest"
+                done
+            fi
+            info "Unit installed: ${base}"
             installed=$((installed + 1))
         done
     done
@@ -245,10 +300,22 @@ deploy_one() {
         # a password. Both signals below are readable as a normal user.
         if ! { [[ "$(systemctl is-active ufw 2>/dev/null)" == "active" ]] \
                && grep -qi '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; }; then
-            warn "${APP_NAME} serves ports ${DIRECT_PORTS[*]} itself, but ufw is"
-            warn "not active or could not be read. Those ports are then reachable"
-            warn "from every network this machine is on, not just the tailnet."
-            warn "Check: sudo ufw status verbose"
+            if [[ -n "$BIND_ADDR" ]]; then
+                # Bound to the tailnet address, so ufw is no longer the only
+                # thing standing between these ports and the LAN.
+                warn "${APP_NAME} serves ports ${DIRECT_PORTS[*]} itself and ufw is not"
+                warn "active or could not be read, but direct_bind has them on"
+                warn "${BIND_ADDR} only, so they are still not on the LAN."
+            else
+                warn "${APP_NAME} serves ports ${DIRECT_PORTS[*]} itself, but ufw is"
+                warn "not active or could not be read. Those ports are then reachable"
+                warn "from every network this machine is on, not just the tailnet."
+                warn "Check: sudo ufw status verbose"
+                warn "To stop depending on ufw alone, set direct_bind = \"tailscale4\""
+                warn "in ${app}/app.toml and redeploy."
+            fi
+        elif [[ -n "$BIND_ADDR" ]]; then
+            info "Ports ${DIRECT_PORTS[*]} served directly on ${BIND_ADDR}, behind ufw too."
         else
             info "Ports ${DIRECT_PORTS[*]} served directly, tailnet-only via ufw."
         fi

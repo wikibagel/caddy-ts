@@ -27,7 +27,10 @@ Description=Pixelfed database (MariaDB 11)
 Documentation=https://github.com/pixelfed/support/issues/227
 
 [Container]
-Image=docker.io/library/mariadb:11
+# Pinned to an exact patch release and its digest. `mariadb:11` floats across
+# minor releases, and the on-disk datadir format is not interchangeable, so an
+# unplanned upgrade here is the kind that needs a wipe and a re-migration.
+Image=docker.io/library/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
 ContainerName=pixelfed-db
 Network=pixelfed.network
 
@@ -43,6 +46,18 @@ Environment=MYSQL_DATABASE=pixelfed
 Environment=MYSQL_USER=pixelfed
 
 Volume=%h/srv/pixelfed/mysql:/var/lib/mysql:Z
+
+# --- hardening --------------------------------------------------------
+# Only NoNewPrivileges here. This image starts as root, chowns its datadir and
+# then drops to the mysql user with gosu, which needs CAP_SETUID, CAP_SETGID,
+# CAP_CHOWN and CAP_DAC_OVERRIDE — so DropCapability=ALL would stop it
+# dropping privileges, which is the opposite of what we want. NoNewPrivileges
+# does not get in the way of that: it blocks *gaining* privilege through
+# execve, not giving it up.
+#
+# If this container ever fails on start with "Operation not permitted" from
+# gosu or from chown, that is this line.
+NoNewPrivileges=true
 
 [Service]
 Restart=on-failure

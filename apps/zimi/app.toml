@@ -1,7 +1,9 @@
 # Zimi — ZIM library server: reader, cross-ZIM search, ZIM maker, API + MCP.
 app_name = "zimi"
 image_source = "registry"
-image = "docker.io/epheterson/zimi:latest"
+# Pinned to a release and its digest, not :latest — see zimi.container for
+# how to move it to a new version. Must match the Image= in that unit.
+image = "docker.io/epheterson/zimi:1.16.2@sha256:85c29351410178ecb32cce8db66d4f3a9ee662c489dc6c34f3fa450d3e1bda83"
 route_name = "zimi"
 backend_port = 8899
 # Zimi has no URL base-path option — `zimi serve --help` lists none, and its

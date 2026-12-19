@@ -9,11 +9,12 @@
 #   2. Installs Podman
 #   3. Installs Go (if not present) — needed to build Caddy with the Tailscale plugin
 #   4. Builds Caddy with github.com/tailscale/caddy-tailscale via xcaddy
-#   5. Sets cap_net_bind_service on the binary (belt-and-braces; the service runs as root)
-#   6. Creates /etc/caddy/ and an initial Caddyfile
-#   7. Installs and starts the caddy systemd service
-#   8. Enables loginctl linger so your Podman user services survive logout
-#   9. Links tools/nav.py as ~/.local/bin/nav
+#   5. Creates the unprivileged "caddy" system user the service runs as
+#   6. Permits that user to fetch tailnet certs (TS_PERMIT_CERT_UID)
+#   7. Creates /etc/caddy/ and an initial Caddyfile, readable by that user
+#   8. Installs and starts the caddy systemd service
+#   9. Enables loginctl linger so your Podman user services survive logout
+#  10. Links tools/nav.py as ~/.local/bin/nav
 
 set -euo pipefail
 
@@ -25,6 +26,15 @@ SERVICES_DIR="${HOME}/.config/caddy-ts"
 SERVICES_FILE="${SERVICES_DIR}/services.toml"
 CADDY_SERVICE_FILE="/etc/systemd/system/caddy.service"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The unprivileged account the proxy runs as. Caddy here is a custom build with
+# a third-party plugin, facing tailnet traffic, so a bug in it should not be a
+# root compromise. Changing this name means changing TS_PERMIT_CERT_UID below
+# and the group that owns the Caddyfile, so it is one variable.
+CADDY_USER="caddy"
+CADDY_GROUP="caddy"
+CADDY_STATE_DIR="/var/lib/caddy"
+TAILSCALED_DEFAULTS="/etc/default/tailscaled"
 
 # Go version to install if Go is not found.
 # Check https://golang.org/dl/ for the latest stable release.
@@ -190,20 +200,95 @@ if $NEEDS_BUILD; then
     info "Caddy built and installed at ${CADDY_BIN}"
 fi
 
-# Allow the binary to bind ports 80/443 even if run as a non-root user.
-# NOTE: the systemd unit below has no User= line, so Caddy runs as ROOT.
-# Do NOT add User=caddy without also setting TS_PERMIT_CERT_UID=caddy in
-# /etc/default/tailscaled — running as root is what lets Caddy fetch the
-# TLS cert from tailscaled. Adding User= alone breaks HTTPS immediately.
-sudo setcap cap_net_bind_service=+ep "$CADDY_BIN"
-info "setcap applied to the binary (service itself runs as root — see note above)"
+# No file capabilities on the binary. The unit below grants
+# CAP_NET_BIND_SERVICE through AmbientCapabilities= instead, so the one place
+# that says what this process may do is the unit file — and NoNewPrivileges=
+# there would make a file capability silently ineffective anyway. An earlier
+# version of this script ran `setcap cap_net_bind_service=+ep`; clear it so the
+# two cannot disagree after an upgrade.
+if command -v getcap &>/dev/null && [[ -n "$(getcap "$CADDY_BIN" 2>/dev/null)" ]]; then
+    sudo setcap -r "$CADDY_BIN" 2>/dev/null || true
+    info "Cleared file capabilities from ${CADDY_BIN} (the unit grants them now)"
+fi
+
+# ============================================================
+# 4b. The unprivileged user Caddy runs as
+# ============================================================
+hr
+if id -u "$CADDY_USER" &>/dev/null; then
+    info "User ${CADDY_USER} already exists"
+else
+    info "Creating system user ${CADDY_USER}..."
+    # --user-group explicitly, rather than relying on USERGROUPS_ENAB: the
+    # chown below and the Caddyfile's group both need the group to exist.
+    # No --create-home: StateDirectory= and the chown below own that.
+    sudo useradd --system \
+        --user-group \
+        --home-dir "$CADDY_STATE_DIR" \
+        --shell /usr/sbin/nologin \
+        --comment "caddy-ts reverse proxy" \
+        "$CADDY_USER"
+    info "User ${CADDY_USER} created"
+fi
+
+# Certificate storage. StateDirectory= in the unit also fixes ownership on
+# every start, but do it here too: on a host upgraded from the old root-only
+# setup this directory already exists owned by root, with certificates in it.
+# Recursive on purpose: on such a host the certificates sit several levels
+# down in .local/share/caddy, and chowning only the top directory would leave
+# the service unable to read or renew the store it inherited.
+sudo mkdir -p "$CADDY_STATE_DIR"
+sudo chown -R "${CADDY_USER}:${CADDY_GROUP}" "$CADDY_STATE_DIR"
+sudo chmod 700 "$CADDY_STATE_DIR"
+info "Certificate storage: ${CADDY_STATE_DIR} (owned by ${CADDY_USER}, mode 700)"
+
+# ============================================================
+# 4c. Let that user fetch tailnet certificates
+# ============================================================
+hr
+# tailscaled only hands a TLS certificate to root, to the configured operator,
+# or to the uid named here. Without this a non-root Caddy starts cleanly and
+# then fails every TLS handshake, which is a confusing way to break.
+if [[ -f "$TAILSCALED_DEFAULTS" ]] \
+   && sudo grep -qE "^[[:space:]]*TS_PERMIT_CERT_UID=${CADDY_USER}[[:space:]]*$" "$TAILSCALED_DEFAULTS"; then
+    info "TS_PERMIT_CERT_UID=${CADDY_USER} already set in ${TAILSCALED_DEFAULTS}"
+else
+    if [[ -f "$TAILSCALED_DEFAULTS" ]] && sudo grep -qE "^[[:space:]]*TS_PERMIT_CERT_UID=" "$TAILSCALED_DEFAULTS"; then
+        # Someone has already permitted a different uid. Replacing it could
+        # take certificates away from whatever that was, so stop and say so.
+        die "${TAILSCALED_DEFAULTS} already sets TS_PERMIT_CERT_UID to something
+         other than ${CADDY_USER}:
+           $(sudo grep -E '^[[:space:]]*TS_PERMIT_CERT_UID=' "$TAILSCALED_DEFAULTS")
+         Only one uid can be permitted. Decide which service should hold it,
+         set it by hand, restart tailscaled, and re-run this script."
+    fi
+    info "Permitting ${CADDY_USER} to fetch tailnet certificates..."
+    printf '\n# Added by caddy-ts install.sh: lets the unprivileged caddy user\n# fetch this node%s TLS certificate from tailscaled.\nTS_PERMIT_CERT_UID=%s\n' \
+        "'s" "$CADDY_USER" | sudo tee -a "$TAILSCALED_DEFAULTS" > /dev/null
+    info "TS_PERMIT_CERT_UID=${CADDY_USER} added to ${TAILSCALED_DEFAULTS}"
+    info "Restarting tailscaled so it takes effect..."
+    sudo systemctl restart tailscaled
+    # tailscaled takes a moment to re-establish the tunnel; Caddy's first
+    # certificate request fails if it asks before then.
+    for _ in $(seq 1 30); do
+        tailscale status &>/dev/null && break
+        sleep 1
+    done
+    tailscale status &>/dev/null \
+        || die "tailscaled did not come back after the restart. Check:
+         sudo systemctl status tailscaled"
+    info "tailscaled restarted and connected"
+fi
 
 # ============================================================
 # 5. Config directory and initial Caddyfile
 # ============================================================
 hr
 sudo mkdir -p "$CADDY_CONFIG_DIR"
-sudo chmod 755 "$CADDY_CONFIG_DIR"
+# root writes it, the caddy group reads it, nobody else gets in. 750 rather
+# than 755 because the Caddyfile lists every internal port on this host.
+sudo chown "root:${CADDY_GROUP}" "$CADDY_CONFIG_DIR"
+sudo chmod 750 "$CADDY_CONFIG_DIR"
 
 mkdir -p "$SERVICES_DIR"
 if [[ ! -f "$SERVICES_FILE" ]]; then
@@ -214,9 +299,15 @@ else
 fi
 
 info "Generating initial Caddyfile..."
+# The generator writes it root:caddy mode 640 itself, because it rewrites the
+# file on every `regen.sh` and a mode set only here would be lost on the first
+# one. This chown is for a file left behind by an older install.
 sudo python3 "${SCRIPT_DIR}/gen-caddyfile.py" \
     --services "$SERVICES_FILE" \
     --output "$CADDYFILE"
+sudo chown "root:${CADDY_GROUP}" "$CADDYFILE"
+sudo chmod 640 "$CADDYFILE"
+info "Caddyfile is root:${CADDY_GROUP} mode 640 — readable by the service, not by other users"
 
 # ============================================================
 # 6. Caddy systemd service
@@ -231,13 +322,61 @@ After=network.target tailscaled.service
 Wants=tailscaled.service
 
 [Service]
-ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile
-ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile
+# Unprivileged. This is a custom Caddy build with a third-party plugin, and it
+# is the one process on the host that tailnet traffic reaches directly, so it
+# does not run as root. Two things make that work:
+#   - AmbientCapabilities below, for ports 80 and 443
+#   - TS_PERMIT_CERT_UID=${CADDY_USER} in ${TAILSCALED_DEFAULTS}, without which
+#     tailscaled refuses to hand it a certificate and every handshake fails
+# install.sh sets both. Do not add one without the other.
+User=${CADDY_USER}
+Group=${CADDY_GROUP}
+
+ExecStart=${CADDY_BIN} run --config ${CADDYFILE}
+ExecReload=${CADDY_BIN} reload --config ${CADDYFILE} --force
 Restart=on-failure
 RestartSec=5s
+TimeoutStopSec=10s
 LimitNOFILE=1048576
-Environment=HOME=/var/lib/caddy
+
+# Certificate storage. StateDirectory= creates ${CADDY_STATE_DIR} owned by
+# ${CADDY_USER} and keeps it writable under ProtectSystem= below; HOME points
+# the Caddy data directory at it rather than at the working directory.
+Environment=HOME=${CADDY_STATE_DIR}
 StateDirectory=caddy
+StateDirectoryMode=0700
+
+# --- privileges -------------------------------------------------------
+# The only capability it keeps: binding 80 and 443. Ambient rather than a file
+# capability on the binary, so a rebuild cannot quietly drop it and so
+# NoNewPrivileges= does not make it ineffective.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+
+# --- filesystem -------------------------------------------------------
+# ProtectSystem=full makes /usr, /boot and /etc read-only: it reads the
+# Caddyfile and writes nothing outside StateDirectory. ProtectHome=true hides
+# /home entirely, so a bug here cannot read ~/srv app data or the registry in
+# ~/.config/caddy-ts.
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+# --- kernel and namespaces --------------------------------------------
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+LockPersonality=true
+SystemCallArchitectures=native
+# AF_UNIX is load-bearing: that is how it reaches tailscaled's local API for
+# the certificate. AF_NETLINK is how Go resolves addresses.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
@@ -250,9 +389,30 @@ sudo systemctl restart caddy
 # Give it a moment to start
 sleep 2
 if sudo systemctl is-active --quiet caddy; then
-    info "Caddy service is running"
+    info "Caddy service is running as ${CADDY_USER}"
 else
     warn "Caddy may not have started cleanly. Check: sudo journalctl -u caddy -n 50"
+fi
+
+# A TLS handshake, not just "is-active". Running unprivileged, the way this
+# breaks is that the service starts cleanly and then cannot get a certificate,
+# so every request fails at the handshake and nothing in `systemctl status`
+# says why. Ask for one and see.
+info "Checking the TLS handshake (the certificate comes from tailscaled)..."
+_tls_err=""
+for _ in $(seq 1 6); do
+    _tls_err="$(curl -sS --max-time 10 -o /dev/null "https://${TS_HOSTNAME}/" 2>&1)" && break
+    sleep 5
+done
+if [[ -z "$_tls_err" ]]; then
+    info "HTTPS answers on https://${TS_HOSTNAME}/ — certificate in hand"
+else
+    warn "Caddy is up but the HTTPS request failed: ${_tls_err}"
+    warn "If this is a certificate error, check that tailscaled is permitting"
+    warn "the ${CADDY_USER} user to fetch one:"
+    warn "  grep TS_PERMIT_CERT_UID ${TAILSCALED_DEFAULTS}"
+    warn "  sudo systemctl restart tailscaled && sudo systemctl restart caddy"
+    warn "  sudo journalctl -u caddy -n 50"
 fi
 
 # ============================================================
@@ -294,6 +454,7 @@ printf '\n'
 printf '  %-20s %s\n' "Tailscale hostname:" "${TS_HOSTNAME}"
 printf '  %-20s %s\n' "Caddyfile:"         "${CADDYFILE}"
 printf '  %-20s %s\n' "Services config:"   "${SERVICES_FILE}"
+printf '  %-20s %s\n' "Caddy runs as:"     "${CADDY_USER} (unprivileged)"
 printf '\n'
 info "Installation complete."
 printf '\n'

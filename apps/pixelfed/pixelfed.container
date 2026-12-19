@@ -21,7 +21,17 @@ Wants=pixelfed-horizon.service pixelfed-scheduler.service
 AssertPathExists=%h/srv/pixelfed/config/instance.env
 
 [Container]
-Image=ghcr.io/pixelfed/pixelfed:latest
+# Pinned by digest. Upstream publishes no version tags, only :latest and
+# :latest-<commit>, so the digest is the only thing that names one build; the
+# tag is kept for readability and Podman resolves the digest. The app, the
+# worker and the scheduler must stay on the SAME digest — the worker running
+# code the app has migrated past is the failure this prevents.
+#
+# To move to a new build: pull it, read what changed, then
+#   podman image inspect ghcr.io/pixelfed/pixelfed:latest --format '{{.Digest}}'
+# and put that digest here, in pixelfed-horizon.container, in
+# pixelfed-scheduler.container and in app.toml.
+Image=ghcr.io/pixelfed/pixelfed:latest@sha256:4557e8fbe9fca97562bf95116b786b890a7f3db74bac4361816d53be5fb5b5e0
 ContainerName=pixelfed-app
 Network=pixelfed.network
 
@@ -33,6 +43,14 @@ PublishPort=127.0.0.1:8080:8080
 # chown its own storage directory. Mapping container 33 to your host uid is what
 # makes the bind mount writable and keeps the uploaded media owned by you.
 UserNS=keep-id:uid=33,gid=33
+
+# --- hardening --------------------------------------------------------
+# This image starts as www-data (uid 33) and is never root inside the
+# container, so it has no use for any capability. No ReadOnly=true: Laravel
+# writes its compiled config, route and view caches into the image tree, which
+# the AUTORUN_LARAVEL_*_CACHE settings above ask it to do on every start.
+NoNewPrivileges=true
+DropCapability=ALL
 
 EnvironmentFile=%h/srv/pixelfed/config/instance.env
 

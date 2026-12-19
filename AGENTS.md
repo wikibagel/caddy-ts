@@ -8,12 +8,12 @@ Do this when `command -v caddy` finds nothing or `~/.config/caddy-ts/services.to
 
 1. **Check the prerequisites.** Debian or Ubuntu with systemd and sudo, and Tailscale installed and connected (`tailscale status` works). Run as the person's normal user, never root.
 2. **Ask the person for the one step you cannot do.** HTTPS must be enabled for their tailnet: Tailscale admin console, DNS page, "Enable HTTPS". `install.sh` stops with a message if it is not, so ask first rather than after.
-3. **Run `bash caddy-ts/install.sh`.** It installs Podman and Go, builds Caddy with the Tailscale plugin, starts it, links `nav` into `~/.local/bin`, and adds a firewall rule for `tailscale0` only. It asks for sudo. Let the person enter the password; do not work around it. It is safe to re-run.
+3. **Run `bash caddy-ts/install.sh`.** It installs Podman and Go, builds Caddy with the Tailscale plugin, creates the unprivileged `caddy` user it runs as, permits that user to fetch tailnet certificates, starts it, links `nav` into `~/.local/bin`, and adds a firewall rule for `tailscale0` only. It asks for sudo. Let the person enter the password; do not work around it. It is safe to re-run. Say beforehand that it adds `TS_PERMIT_CERT_UID=caddy` to `/etc/default/tailscaled` and restarts `tailscaled`, which drops the tailnet connection for a moment.
 4. **Create the route registry.** `mkdir -p ~/.config/caddy-ts && cp caddy-ts/services.toml ~/.config/caddy-ts/`.
 5. **Verify.** `systemctl status caddy` shows active, `tailscale status` shows connected, and `nav` runs. If something is off, read `journalctl -u caddy -n 40` before changing anything.
 6. **Offer the zimi example as a first test:** `bash apps/deploy.sh zimi`. The script prints the address when it finishes. Give the person that address and say what the index page at the machine's main address shows.
 
-In teaching mode, explain each step as you take it: what `install.sh` builds and why Caddy runs as root, what `services.toml` is for, and what the first deploy proves.
+In teaching mode, explain each step as you take it: what `install.sh` builds and why Caddy runs unprivileged (and the two settings that make that possible), what `services.toml` is for, and what the first deploy proves.
 
 ## Your job
 
@@ -38,10 +38,17 @@ Given an app (a Dockerfile, an image name, or its docs), produce two files in `a
 - No secrets in `Environment=` lines. Name them in `secrets_env` and have the app read them from a file at runtime.
 - Volumes under `%h/srv/<name>/` with `:Z`. List any directory beyond `config/` and `data/` in `extra_dirs`, because Podman will not create a missing bind-mount source.
 - Keep host files owned by the user: `UserNS=keep-id:uid=<uid>,gid=<gid>`, or run as container-root for images that drop privileges themselves.
+- Pin `Image=` to a version tag **and** an `@sha256:` digest. Get the digest with `podman image inspect <image> --format '{{.Digest}}'` after pulling, or `skopeo inspect docker://<image>`. Every unit of a multi-container app names the same digest, and `app.toml` repeats it. A `localhost/` image built from source has no registry digest; pin `source_sha256` in `app.toml` instead — deploy once, and `deploy.sh` prints the hash to paste in.
+- Harden the container as far as the image allows:
+  - `NoNewPrivileges=true` on every unit. It blocks *gaining* privilege, not giving it up, so an entrypoint that drops to another user with `gosu` or `su-exec` is unaffected.
+  - `DropCapability=ALL` unless the entrypoint starts as root and drops privileges itself. Those need `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`, so dropping all of them stops the container before it starts; `pixelfed-db` and `pixelfed-redis` are the worked examples of leaving it off and saying why.
+  - `ReadOnly=true` with `ReadOnlyTmpfs=true` where the app writes only to its volumes. A static binary usually tolerates it; anything that compiles caches into its own tree (Laravel, most PHP) does not. If a start fails with a read-only or permission error from outside a volume, this is the line to remove first.
+  Do not add one of these because the checklist says so — say in a comment why the image can or cannot take it.
 - `Restart=on-failure`, and a `TimeoutStartSec` large enough for a slow first boot or pull.
 - `Pull=never` for an image built from source (`localhost/...`). Without it a missing image is reported as a failed registry lookup for a host called "localhost", which names nothing useful.
 - No `After=network-online.target`; it does nothing in a user unit.
 - If the app cannot live under a sub-path, set `https_port` so it gets its own HTTPS port. If it validates `Host`, set `host_header = "upstream"`. If it builds redirects, set its trusted proxy to the user-mode networking address, not `127.0.0.1`.
+- For an app with `direct_ports`, consider `direct_bind = "tailscale4"`, which publishes them on the node's tailnet address instead of `0.0.0.0` so ufw stops being the only boundary. It is IPv4-only and the installed unit then names an address, so check the app's clients can live with that before setting it.
 
 ## Teaching `nav doctor` a new failure
 
@@ -73,9 +80,9 @@ Keep each note to a sentence or two, use the person's app as the example, and do
 
 - Do not edit the Caddyfile. It is generated from `services.toml`.
 - Do not hand-edit the live `~/.config/caddy-ts/services.toml` for an app that has an `app.toml`; `deploy.sh` rewrites that entry from `app.toml` on every run.
-- Never change the Caddy unit's user. It runs as root on purpose, so it can ask `tailscaled` for certificates.
+- Caddy runs as the unprivileged `caddy` user, and that depends on `AmbientCapabilities=CAP_NET_BIND_SERVICE` in the unit and `TS_PERMIT_CERT_UID=caddy` in `/etc/default/tailscaled`. Never change one without the other: dropping the second leaves a service that starts cleanly and then fails every TLS handshake. Do not give the unit back any capability beyond binding ports.
 - Nothing is exposed outside the tailnet. Do not add public listeners, port forwards or tunnels.
-- Do not put secrets, tailnet names or personal paths in files in this repo.
+- Do not put secrets, tailnet names or personal paths in files in this repo. That includes the node's tailnet address: `direct_bind` exists because `deploy.sh` substitutes it into the installed unit instead.
 - If the app needs a fix that upstream lacks, patch it with a thin layer (`patch_dockerfile`) instead of forking it.
 - Do not invent `app.toml` keys or unit options. If the docs do not say, look at the Quadlet reference in the README, or ask.
 
