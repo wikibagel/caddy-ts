@@ -91,6 +91,24 @@ def namespace_owner(owner):
     return None
 
 
+def dockerfile_base(path):
+    """The last FROM in a Dockerfile, or None if there is no Dockerfile.
+
+    An image_source = "local" build downloads nothing, so source_sha256 has
+    nothing to pin. Its floating dependency is the base image instead.
+    """
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    found = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.upper().startswith("FROM "):
+            found = line.split(None, 1)[1].split()[0]
+    return found
+
+
 def other_app(src, name):
     """The app that owns a %h/srv/<app>/... bind-mount source, if not this one.
 
@@ -175,9 +193,19 @@ def check_app(name):
         if "@sha256:" in img:
             pass
         elif img.startswith("localhost/"):
-            # Built here from source. There is no registry digest to pin to;
-            # source_sha256 in app.toml is what pins this one.
-            if not cfg.get("source_sha256"):
+            # Built here. There is no registry digest to pin to, and what needs
+            # pinning depends on where the build context came from.
+            if cfg.get("image_source") == "local":
+                # Nothing is downloaded, so there is no tarball to hash. What
+                # can change under this one is the Dockerfile's base image.
+                base = dockerfile_base(d / "Dockerfile")
+                if base is None:
+                    pass                      # no Dockerfile: already an error
+                elif "@sha256:" not in base:
+                    f.append(("warn", f"Dockerfile builds FROM {base}, which is not "
+                                      f"pinned to a @sha256: digest, so the base "
+                                      f"image can change under you"))
+            elif not cfg.get("source_sha256"):
                 f.append(("warn", "image is built from source but app.toml has no "
                                   "source_sha256; the download is taken on trust. "
                                   "deploy.sh prints the hash to pin."))

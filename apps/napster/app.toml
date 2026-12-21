@@ -17,6 +17,10 @@ backend_port = 8888
 #   8875  the metaserver, which is first contact
 #   6700  the peer data port, for files whose owner is not a real client
 direct_ports = [8888, 8875, 6700]
+# Publish those on this node's tailnet address rather than 0.0.0.0, so they are
+# off the LAN even if ufw stops. The IPv4-only cost is nothing here: the client
+# is a 2001 Windows binary and has no IPv6 path at all.
+direct_bind = "tailscale4"
 config_files = []
 secrets_env = []
 start_timeout = 300

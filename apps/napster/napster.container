@@ -41,6 +41,17 @@ Volume=%h/srv/downtify/downloads:/library:ro
 # Apart from that mount the server keeps no state: no database, no uploads,
 # nothing written. Hence no other volumes, and no UserNS= line — it only ever
 # reads, so host ownership does not matter.
+# --- hardening --------------------------------------------------------
+# It runs as uid 1000 from the Dockerfile's USER line and binds only ports
+# above 1024, so nothing here needs a capability and nothing needs to gain
+# privileges.
+NoNewPrivileges=true
+DropCapability=ALL
+# ReadOnly=true genuinely fits this one: the server has no database, no
+# uploads and no cache, the library is mounted :ro, and the only writes are
+# log lines to stderr. If it ever gains a cache, this is the line to remove.
+ReadOnly=true
+
 Environment=PYTHONUNBUFFERED=1
 Environment=NAPSTER_LIBRARY=/library
 Environment=NAPSTER_LOG_LEVEL=info
