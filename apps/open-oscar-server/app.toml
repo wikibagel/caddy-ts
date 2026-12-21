@@ -21,7 +21,7 @@ image_tag = "localhost/open-oscar-server:v0.25.0"
 # the hash of archives whose contents had not changed at all. If this ever
 # fails on a tag you have not touched, check the release itself before assuming
 # the worst — and if the contents really are the same, update the hash.
-# source_sha256 = ""
+source_sha256 = "436643d4547a0f38ee7f4028433932359e5cdffba1922da15f86d477d638fb0d"
 
 # The HTTP half: the WebAPI, which serves browser-based clients such as AIM
 # Express. This is all Caddy can carry, and it is what the readiness check
