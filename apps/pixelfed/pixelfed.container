@@ -46,11 +46,20 @@ UserNS=keep-id:uid=33,gid=33
 
 # --- hardening --------------------------------------------------------
 # This image starts as www-data (uid 33) and is never root inside the
-# container, so it has no use for any capability. No ReadOnly=true: Laravel
-# writes its compiled config, route and view caches into the image tree, which
-# the AUTORUN_LARAVEL_*_CACHE settings above ask it to do on every start.
+# container. No ReadOnly=true: Laravel writes its compiled config, route and
+# view caches into the image tree, which the AUTORUN_LARAVEL_*_CACHE settings
+# above ask it to do on every start.
 NoNewPrivileges=true
 DropCapability=ALL
+# ...but NET_BIND_SERVICE has to come back. /usr/local/bin/frankenphp carries
+# file capabilities, and the kernel refuses to exec such a file when they are
+# outside the bounding set: the container dies with
+#   exec: frankenphp: Operation not permitted
+# and exit 126, which reads like a missing binary rather than a capability.
+# Observed by bisection: cap-drop=ALL alone reproduces it, no-new-privileges
+# alone does not, and cap-drop=ALL plus this line runs. It is not about
+# binding a low port — the server listens on 8080.
+AddCapability=NET_BIND_SERVICE
 
 EnvironmentFile=%h/srv/pixelfed/config/instance.env
 
