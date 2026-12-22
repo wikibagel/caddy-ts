@@ -33,10 +33,11 @@ Read `git log --oneline` and the commit messages for what changed and why before
 Some options in a unit are judgements about what an image tolerates, not facts derived from it, and `nav check` cannot tell the difference. If a unit fails after an upgrade, suspect those before suspecting the app:
 
 - `ReadOnly=true` — a write outside the volumes. Take this out first.
-- `DropCapability=ALL` — an entrypoint that starts as root and drops privileges. It needs `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`.
+- `DropCapability=ALL`, for an entrypoint that starts as root and drops privileges. It needs `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`.
+- `DropCapability=ALL` again, for a different reason: a binary that carries **file capabilities** cannot be `exec`ed at all when they are outside the bounding set. The container dies before the app runs, with `exec: <binary>: Operation not permitted` and exit 126, which reads like a missing binary rather than a capability. The four above are not the fix — add back the one that binary actually holds. `pixelfed.container` is the worked example: `frankenphp` needs `NET_BIND_SERVICE`, and not because it binds a low port. Bisect rather than guess: run the image under `--cap-drop=ALL` alone and under `--security-opt no-new-privileges` alone, and see which reproduces it.
 - `PublishPort=` naming a tailnet address, from `direct_bind` — the node's address has changed; redeploy re-reads it.
 
-`nav doctor <name>` recognises all three. Run it before reading the journal by hand. When you remove one of these, say in a comment on that line why the image cannot take it, so the next agent does not add it back.
+`nav doctor <name>` recognises all four. Run it before reading the journal by hand. When you remove one of these, say in a comment on that line why the image cannot take it, so the next agent does not add it back.
 
 ## Your job
 
@@ -46,6 +47,8 @@ Given an app (a Dockerfile, an image name, or its docs), produce two files in `a
 - `<name>.container`: the Podman Quadlet unit, which is the container's definition
 
 `deploy.sh` does the rest: it pulls or builds the image, generates secrets, installs the units, restarts `<name>.service`, waits until it is active and its port answers, registers the route and reloads Caddy once.
+
+That last step is the one thing it cannot do unattended. Writing the Caddyfile needs sudo, so `deploy.sh` ends with `sudo bash caddy-ts/regen.sh`, and with no terminal to read a password that fails with `sudo: a terminal is required`. Everything before it has already succeeded, so read this failure correctly: the image is built, the unit is installed and the app is running, and only the route is unwritten. Whether that matters depends on the change — compare the `app.toml`s against the last deployed commit, and if no `route_name`, `https_port` or port changed, the live Caddyfile is already correct and the step was a no-op. Say which it was rather than reporting the deploy as failed. To finish it, have the person run `sudo bash caddy-ts/regen.sh`, which is idempotent.
 
 ## Steps
 
