@@ -462,6 +462,13 @@ def cmd_logs(a):
 
 # (pattern, hint). Match platform wording, never app names.
 RULES = [
+    (r"exec[^\n]*: *operation not permitted|exec container process[^\n]*"
+     r"operation not permitted",
+     "The entrypoint could not exec a binary that carries file capabilities. "
+     "The kernel refuses that when they are outside the bounding set, so "
+     "DropCapability=ALL causes it and the error reads like a missing binary "
+     "(exit 126). Add back the one it needs with AddCapability=, as "
+     "pixelfed.container does for NET_BIND_SERVICE."),
     (r"(statfs|lstat) .*no such file or directory",
      "A bind-mount folder does not exist on the host and Podman will not create "
      "it. Add it to extra_dirs in app.toml (or mkdir it), then redeploy."),
@@ -559,7 +566,14 @@ def cmd_doctor(a):
         else:
             st = unit_state(name)
             port = backend_port(name)
-            if st.get("ActiveState") == "active" and port and not port_answers(port):
+            # A backend_port that is also a direct port is not published on
+            # loopback at all -- with direct_bind it is on the node's tailnet
+            # address -- so connecting to 127.0.0.1 proves nothing about it.
+            # Ask whether anything is listening instead, which the direct_ports
+            # loop below already does.
+            if (st.get("ActiveState") == "active" and port
+                    and port not in direct_ports(name)
+                    and not port_answers(port)):
                 state_hints.append(
                     f"The unit is running but nothing answers on 127.0.0.1:{port}. "
                     f"Likely the app listens on a different port inside the "
