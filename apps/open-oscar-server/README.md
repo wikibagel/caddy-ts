@@ -84,8 +84,14 @@ The management API has no authentication, which is why it is not routed. Reach
 it from the machine itself:
 
 ```sh
-curl http://127.0.0.1:8082/user --json '{"screen_name":"me","password":"..."}'
+curl http://127.0.0.1:8082/user \
+  --json '{"screen_name":"your-screen-name","password":"your-password"}'
 ```
+
+A screen name is **3-16 characters**, enforced server-side like the password
+limits below. Anything shorter comes back as
+`invalid screen name: screen name must be between 3 and 16 characters`, with a
+`400` and no account created.
 
 A **numeric** screen name in the range 10000-2147483646 creates an ICQ account
 instead of an AIM one — `NewAccountCreator` branches on `IsUIN()`, and the
