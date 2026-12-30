@@ -7,3 +7,4 @@ apps/*/
 !apps/zimi/
 !apps/pixelfed/
 !apps/open-oscar-server/
+!apps/searxng/

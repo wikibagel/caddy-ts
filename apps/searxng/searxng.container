@@ -1,0 +1,72 @@
+[Unit]
+Description=SearXNG (metasearch engine)
+Documentation=https://docs.searxng.org/
+
+[Container]
+# Pinned to a dated release tag and its digest, not :latest. Upstream publishes
+# a new tag most days, so a floating tag would change which code runs on any
+# `deploy.sh searxng --rebuild` without anyone reading a changelog.
+#
+# To move to a new version: pick a tag from
+# https://hub.docker.com/r/searxng/searxng/tags, put it here, and get its digest
+# with
+#   skopeo inspect docker://docker.io/searxng/searxng:<tag> | grep Digest
+# or, after pulling it, `podman image inspect <image> --format '{{.Digest}}'`.
+# app.toml repeats both and must match.
+Image=docker.io/searxng/searxng:2026.12.29-66aa12c6f@sha256:98cd9865379b7e9140baffe5f2f6682a707ace5360c1f8dc4b47ae94f3790fa8
+ContainerName=searxng
+
+# Loopback only; Caddy fronts it at https://<tailscale-host>:8447/.
+# The container listens on 8080 (GRANIAN_PORT), which pixelfed already holds on
+# the host, so the host side is 8003. The template settings.yml says
+# `bind_address: "127.0.0.1"`, which would be unreachable through a published
+# port, but the image sets GRANIAN_HOST=:: and that is what granian actually
+# binds — verified by reaching it through a published port.
+PublishPort=127.0.0.1:8003:8080
+
+# No UserNS=keep-id. The image sets no USER, so it runs as container root and
+# its entrypoint never drops privileges (it execs granian directly). Under
+# rootless Podman container root is already your own uid, so the bind mounts
+# below come out owned by you — same reasoning as open-oscar-server. keep-id
+# would map root to a subuid that cannot write them.
+#
+# FORCE_OWNERSHIP defaults to true, which makes the entrypoint
+# `chown -R searxng:searxng` the config volume. Under rootless Podman that
+# chowns to a subuid, and the files stop being yours: verified, settings.yml
+# came out undeletable by your own user. false leaves them owned by you, which
+# is what the checklist wants and what lets you edit settings.yml by hand.
+Environment=FORCE_OWNERSHIP=false
+
+# SEARXNG_SECRET, generated once by deploy.sh at mode 600.
+EnvironmentFile=%h/srv/searxng/config/secrets.env
+
+# --- hardening --------------------------------------------------------
+# All three were tested against this image rather than assumed: each was run on
+# its own and then together, and the server reached "Started worker" and
+# answered HTTP 200 every time.
+#
+# DropCapability=ALL is safe despite the entrypoint starting as root, because
+# with FORCE_OWNERSHIP=false it has no chown left to do, and its only other
+# root-only step (update-ca-certificates) is not needed here.
+NoNewPrivileges=true
+DropCapability=ALL
+# SearXNG writes only into the two volumes below. ReadOnlyTmpfs gives it the
+# writable /tmp, /run and /var/tmp that granian and the engine loader want.
+ReadOnly=true
+ReadOnlyTmpfs=true
+
+# settings.yml, written on first start and yours to edit afterwards. Adding
+# engines or turning on the limiter happens here.
+Volume=%h/srv/searxng/config:/etc/searxng:Z
+
+# Engine metadata and the image proxy's cache. Rebuildable; not worth backing up.
+Volume=%h/srv/searxng/data:/var/cache/searxng:Z
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+# First start writes settings.yml and registers every engine.
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
