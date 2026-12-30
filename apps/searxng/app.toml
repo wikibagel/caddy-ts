@@ -1,0 +1,31 @@
+# SearXNG — a metasearch engine: queries other engines, keeps no profile.
+app_name = "searxng"
+image_source = "registry"
+# Pinned to a dated release tag and its digest, not :latest — see
+# searxng.container for how to move it. Must match the Image= in that unit.
+# Upstream ships a new tag most days; this one was verified working here.
+image = "docker.io/searxng/searxng:2026.12.29-66aa12c6f@sha256:98cd9865379b7e9140baffe5f2f6682a707ace5360c1f8dc4b47ae94f3790fa8"
+route_name = "searxng"
+# The host side of PublishPort. The container listens on 8080, which pixelfed
+# already holds on loopback, so the host port differs — as downtify does.
+backend_port = 8003
+# Its own HTTPS port rather than a sub-path. SearXNG *can* run under one, but
+# only by setting base_url (or SEARXNG_BASE_URL) to the full external URL,
+# which would mean writing this node's tailnet name into the repo or into a
+# hand-kept instance.env. At the root of its own port, base_url stays false and
+# SearXNG works out its own address from the request, so neither is needed.
+https_port = 8447
+strip_prefix = true
+# The session/CSRF secret. SearXNG reads it from SEARXNG_SECRET
+# (searx/settings_defaults.py: SettingsValue(str, environ_name='SEARXNG_SECRET'))
+# and it wins over settings.yml. Left to deploy.sh so it lands in
+# config/secrets.env at mode 600; the entrypoint would otherwise generate one
+# into settings.yml, which it creates world-readable.
+secrets_env = ["SEARXNG_SECRET"]
+# None needed: the entrypoint writes a minimal settings.yml into the config
+# volume on first start (`use_default_settings: true`), which is the documented
+# way to extend the defaults. Edit that file to add engines or turn on the
+# limiter; it survives redeploys.
+config_files = []
+# First start writes settings.yml and registers the engines. Quick in practice.
+start_timeout = 120
